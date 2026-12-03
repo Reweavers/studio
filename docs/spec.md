@@ -277,14 +277,14 @@ The pinned set is upgraded as one PR, majors included. The studio leads: the stu
 
 1. **Trigger.** A weekly clock in the studio repo, or a dispatch by hand. Respects `STUDIO_PAUSED`. The weekly run skips while the previous studio upgrade PR is open.
 2. **What it does.**
-   - **Bump.** A model-free step runs `pnpm update --latest -r` in `template/` and takes the newest pnpm and Node LTS. The template's `minimumReleaseAge` of 3 days applies to everything.
+   - **Bump.** A model-free step runs `pnpm update --latest -r` in `template/` and takes the newest pnpm and Node LTS. The template's `minimumReleaseAge` of 3 days applies to everything, apart from any exact-version exception the human has allowed (see "Release-age exceptions" below).
    - **Checks.** It runs the checks against `template/`. If they pass, no model runs.
    - **Harness step, only on failure.** It reads the bumped packages' release notes and fixes the breakage without changing behaviour. It may edit a baseline check config where a bump forces it.
    - **Posting step.** Model-free. It pushes `studio/upgrade` and opens one PR with a from-to table, a `pnpm audit` summary and each hold. If the checks still fail, the PR is a draft labelled `ready-for-human`.
    - **Holds.** A package that can't be taken is held in the template for every project, with a written reason.
    - **Services.** Reads and writes the git host on the studio repo.
 3. **What it triggers next.** The studio repo's checks and review, with no rework. Merging it starts the project leg in every project.
-4. **Where the human re-enters.** Reading, editing, merging or closing the PR. Adding or removing a hold. For an urgent fix: unpausing and dispatching by hand, optionally naming one `package@version` to let through the release age.
+4. **Where the human re-enters.** Reading, editing, merging or closing the PR. Adding or removing a hold. For an urgent fix: unpausing and dispatching by hand, optionally naming one `package@version` to let through the release age, which counts as the human's permission for that exception.
 5. **What stops duplicate work.** One branch and one concurrency group. A hand dispatch rebuilds the branch from `main` unless the human has pushed to it.
 
 **Project leg**
@@ -299,6 +299,10 @@ The pinned set is upgraded as one PR, majors included. The studio leads: the stu
 3. **What it triggers next.** The baseline checks, the preview, automated review (skipping the model when the PR is pins only) and rework.
 4. **Where the human re-enters.** Reviewing and merging each upgrade PR. Taking over a draft. Applying template changes to the Alchemy stack and `AGENTS.md` by hand. Closing one unmerged means "not this set": it is labelled `upgrade-skipped` and the next template set tries again.
 5. **What stops duplicate work.** One branch per project, rebuilt from `main` for a newer set unless the human has pushed to it. It runs first in the implementer's concurrency group. An upgrade PR counts toward the open-agent-PR cap and is never blocked by it.
+
+**Release-age exceptions**
+
+The only exceptions to the release age are exact versions (`package@version`) in `minimumReleaseAgeExclude` in the template's `pnpm-workspace.yaml`. A name or a range is never one. Each needs the human's explicit permission for that version, given in a conversation, a ticket or a hand dispatch, and the PR that adds it says where. No model adds one on its own judgement, and no project adds one: the bump step adds one only for a `package@version` named in a hand dispatch. An exception is removed once its version is 3 days old, in the next upgrade PR at the latest. Decided by the human on 2026-12-03, after the spec was assembled.
 
 Detail: *How does a project's pinned set get upgraded?*, *What did writing the spec leave unsettled?*.
 
@@ -468,7 +472,7 @@ Both: the open-agent-PR cap has been raised to 2, and an exception list holds at
 | How often the ratchet runs | Wiring: the `schedule` line of the ratchet's clock file | Off, then daily | Ratchet PRs reliably merge with no rework rounds | Search H |
 | Open ratchet PRs per project | Wiring: the ratchet's skip step | 1 | The same | Search H |
 | How often the upgrade's studio leg runs | Wiring: the `schedule` line of the upgrade's clock file | Weekly | None until there is experience | |
-| Release age | The project template's pnpm settings | 3 days | None until there is experience | |
+| Release age | The project template's pnpm settings | 3 days, with exact-version exceptions only by the human's explicit permission | None until there is experience | |
 | The project leg starts on a studio merge, with no dispatch by hand | Wiring: the studio's dispatch workflow | Starts by itself | None until there is experience | |
 | Pins-only review skip | Wiring: the review workflow | Skips the model | None until there is experience | |
 | A task clearing a kind of loose end itself | No such task exists; it would read the loose-ends issue's JSON block | Every loose end goes to the human | None until there is experience | |
