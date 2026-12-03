@@ -313,13 +313,17 @@ ask_pem() {
 
 # alchemy ARGS...: run the Alchemy v2 CLI from a throwaway pnpm project, with
 # any Cloudflare credentials in the environment removed so the profile wins.
+# The CLI needs its peer dependencies effect and @effect/platform-node
+# installed beside it. These are the Effect 4.2 line the studio is moving to
+# (Effect UI ships in effect 4.2).
+ALCHEMY_PKGS=(alchemy@2.0.0-beta.88 effect@4.2.0 @effect/platform-node@4.2.0)
 ALCHEMY_DIR=""
 alchemy() {
   if [[ -z "$ALCHEMY_DIR" ]]; then
     ALCHEMY_DIR=$(mktemp -d)
-    say "Installing alchemy@latest into a throwaway folder…"
-    (cd "$ALCHEMY_DIR" && pnpm init >/dev/null && pnpm add alchemy@latest >/dev/null) \
-      || { warn "pnpm add alchemy@latest failed"; return 1; }
+    say "Installing ${ALCHEMY_PKGS[*]} into a throwaway folder…"
+    (cd "$ALCHEMY_DIR" && pnpm init >/dev/null && pnpm add "${ALCHEMY_PKGS[@]}" >/dev/null) \
+      || { ALCHEMY_DIR=""; warn "pnpm add ${ALCHEMY_PKGS[*]} failed"; return 1; }
   fi
   (cd "$ALCHEMY_DIR" && env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID -u CLOUDFLARE_API_KEY \
       -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_EMAIL -u CI pnpm exec alchemy "$@")
