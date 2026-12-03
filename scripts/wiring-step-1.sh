@@ -313,17 +313,34 @@ ask_pem() {
 
 # alchemy ARGS...: run the Alchemy v2 CLI from a throwaway pnpm project, with
 # any Cloudflare credentials in the environment removed so the profile wins.
-# The CLI needs its peer dependencies effect and @effect/platform-node
-# installed beside it. These are the Effect 4.2 line the studio is moving to
-# (Effect UI ships in effect 4.2).
-ALCHEMY_PKGS=(alchemy@2.0.0-beta.88 effect@4.2.0 @effect/platform-node@4.2.0)
+# The CLI needs its peer dependencies effect and @effect/platform-node beside
+# it, and @alchemy.run/cloudflare, which registers the Cloudflare auth provider.
+# It takes their versions from template/package.json, so the state stores are
+# bootstrapped by the Alchemy the projects run, and installs under the
+# template's 3-day release age with no exceptions.
+ALCHEMY_DEPS=(alchemy @alchemy.run/cloudflare effect @effect/platform-node)
 ALCHEMY_DIR=""
 alchemy() {
   if [[ -z "$ALCHEMY_DIR" ]]; then
+    local pkgs=() dep version
+    for dep in "${ALCHEMY_DEPS[@]}"; do
+      version=$(jq -r --arg d "$dep" '(.dependencies + .devDependencies)[$d] // empty' "$REPO_ROOT/template/package.json")
+      [[ -n "$version" ]] || { warn "template/package.json doesn't pin $dep"; return 1; }
+      pkgs+=("$dep@$version")
+    done
     ALCHEMY_DIR=$(mktemp -d)
-    say "Installing ${ALCHEMY_PKGS[*]} into a throwaway folder…"
-    (cd "$ALCHEMY_DIR" && pnpm init >/dev/null && pnpm add "${ALCHEMY_PKGS[@]}" >/dev/null) \
-      || { ALCHEMY_DIR=""; warn "pnpm add ${ALCHEMY_PKGS[*]} failed"; return 1; }
+    say "Installing ${pkgs[*]} into a throwaway folder…"
+    printf '{"name":"alchemy-cli","private":true}\n' >|"$ALCHEMY_DIR/package.json"
+    # The template's release age and build-script approvals.
+    printf 'minimumReleaseAge: 4320\nallowBuilds:\n  esbuild: true\n  msgpackr-extract: false\n  workerd: true\n' \
+      >|"$ALCHEMY_DIR/pnpm-workspace.yaml"
+    # CI=1: fail on a too-new package instead of offering to let it through.
+    if ! (cd "$ALCHEMY_DIR" && CI=1 pnpm add "${pkgs[@]}" </dev/null >|install.log 2>&1); then
+      tail -20 "$ALCHEMY_DIR/install.log"
+      ALCHEMY_DIR=""
+      warn "pnpm add ${pkgs[*]} failed"
+      return 1
+    fi
   fi
   (cd "$ALCHEMY_DIR" && env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID -u CLOUDFLARE_API_KEY \
       -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_EMAIL -u CI pnpm exec alchemy "$@")
