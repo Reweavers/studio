@@ -22,5 +22,13 @@
     "effecttsgo/try-catch-in-effect-gen": "warn",
     "effecttsgo/unstable-api-usage": "off",
     "effecttsgo/unknown-in-effect-catch": "warn"
-  }
+  },
+  "overrides": [
+    {
+      "files": ["vite.config.ts"],
+      "rules": {
+        "effecttsgo/experimental-api-usage": "off"
+      }
+    }
+  ]
 }

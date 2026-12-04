@@ -4,7 +4,7 @@ Assembled 2026-11-20 from the resolved tickets of the *Software studio setup* ma
 
 - **Status.** Finished by the software-studio skill's test, and confirmed by the human on 2026-11-20. Nothing is built. Apart from the six baseline gates, which ran on a laptop, nothing here was tested on a live account.
 - **Words.** Task, trigger, run, runner and the service names are defined in [the software-studio skill](../.claude/skills/software-studio/SKILL.md). Every other term in bold on first use is defined in [`GLOSSARY.md`](../GLOSSARY.md). "The human" is the one person the studio serves.
-- **Who it is for.** One person, about half-time, building small **projects** for one or a few users each, on CAFE (Cloudflare, Alchemy, Foldkit, Effect). Every repo is public and no outside contributors are expected.
+- **Who it is for.** One person, about half-time, building small **projects** for one or a few users each, on CAFE (Cloudflare, Alchemy, Effect UI, Effect). Every repo is public and no outside contributors are expected.
 - **Handoff.** Building the studio follows the [Rollout](#rollout) section, step by step.
 
 ## Services
@@ -116,7 +116,7 @@ The **baseline checks** are studio-owned, one rule or setting each. A project ma
    - a frozen install of the exact-pinned set (`pnpm install --frozen-lockfile`);
    - format (`oxfmt --check`);
    - plain `tsc --noEmit` on TypeScript 7 over `src/`, `test/` and `alchemy.run.ts`;
-   - Oxlint with Foldkit's plugin, over every TypeScript file;
+   - Oxlint with the scaffold's own rules and no framework plugin (Effect UI has none), over every TypeScript file;
    - Effect diagnostics, through the Oxlint route only;
    - unit tests (`vitest run`), with V8 coverage written to the job summary and uploaded as an artifact, reported and never gated;
    - the Worker test on local workerd with `ALCHEMY_DEV=1`, needing no credentials.
@@ -408,7 +408,7 @@ The wiring phase ends, and Sum of a Kind's repo is created, when every step has 
 | A workflow execution protection limited to the human and the studio app can be saved on a free organisation | 1 | The actor check stands alone |
 | Dependabot alerts see pnpm's two-document lockfile, tested by pinning one known-vulnerable version | 2 | The `pnpm audit` summary in the studio upgrade PR |
 | The Alchemy test harness deploys the stack into a named stage by itself | 3 | A deploy step runs first |
-| The minimal Cloudflare token permissions for a Foldkit, D1 and Durable Object app | 3 | A finding, not a pass or fail |
+| The minimal Cloudflare token permissions for an Effect UI, D1 and Durable Object app | 3 | A finding, not a pass or fail |
 | The Cloudflare state store locks concurrent deploys | 3 | The `prod` concurrency group covers it either way |
 | The PR stage name | 3 | Use `pr-<n>` |
 | Concurrency groups do not cross repos, tested with a throwaway sleeping workflow under one group name in `scratch` and the studio repo | 6 | None needed: every group name carries the repo name from the start, so the check only confirms |
