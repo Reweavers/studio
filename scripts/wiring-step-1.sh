@@ -317,7 +317,8 @@ ask_pem() {
 # it, and @alchemy.run/cloudflare, which registers the Cloudflare auth provider.
 # It takes their versions from template/package.json, so the state stores are
 # bootstrapped by the Alchemy the projects run, and installs under the
-# template's 3-day release age with no exceptions.
+# template's pnpm-workspace.yaml: its 3-day release age, the exact-version
+# exceptions the human has allowed, and its build-script approvals.
 ALCHEMY_DEPS=(alchemy @alchemy.run/cloudflare effect @effect/platform-node)
 ALCHEMY_DIR=""
 alchemy() {
@@ -331,9 +332,7 @@ alchemy() {
     ALCHEMY_DIR=$(mktemp -d)
     say "Installing ${pkgs[*]} into a throwaway folder…"
     printf '{"name":"alchemy-cli","private":true}\n' >|"$ALCHEMY_DIR/package.json"
-    # The template's release age and build-script approvals.
-    printf 'minimumReleaseAge: 4320\nallowBuilds:\n  esbuild: true\n  msgpackr-extract: false\n  workerd: true\n' \
-      >|"$ALCHEMY_DIR/pnpm-workspace.yaml"
+    cp "$REPO_ROOT/template/pnpm-workspace.yaml" "$ALCHEMY_DIR/pnpm-workspace.yaml"
     # CI=1: fail on a too-new package instead of offering to let it through.
     if ! (cd "$ALCHEMY_DIR" && CI=1 pnpm add "${pkgs[@]}" </dev/null >|install.log 2>&1); then
       tail -20 "$ALCHEMY_DIR/install.log"

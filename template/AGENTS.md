@@ -1,20 +1,16 @@
 # Agent Development Notes
 
-This is a Foldkit app. Read [`FOLDKIT.md`](./FOLDKIT.md) before writing any code in this project. It covers the architecture, the APIs, and the conventions the project is built on.
+This is an [Effect UI](https://ui.effect.website) app. Before writing any code in this project, read the Effect UI guides that ship with the installed `effect` package, in `node_modules/effect/ai-docs/src/90_ui/`: start with `index.md`, then `01_basics/LLMS.md`, then the guide for the task at hand. They cover the architecture, the APIs, and the conventions the project is built on. `node_modules/effect/AGENTS.md` covers Effect itself. Effect UI is in public preview: where the guides and the installed package disagree, the package's types are the truth.
 
-Foldkit owns `FOLDKIT.md` and replaces it whole on upgrade. This file is yours. Anything you want an agent to know about this project goes below, where an upgrade won't touch it.
-
-`FOLDKIT.md` reads the line below to decide whether it has already offered to vendor the Foldkit source. Leave it in place.
-
-subtree_prompted: false
+The dev server (`pnpm dev`) runs `@effect/ui-devtools`: an inspector overlay in the page, and an MCP server that `.mcp.json` points agents at, for reading the app's Models and message log. Reach for it before adding `console.log` when the question is about state or message flow. `node_modules/@effect/ui-devtools/README.md` describes its tools.
 
 ## Project Notes
 
-Domain vocabulary, deployment steps, local conventions that differ from Foldkit's defaults: write them here.
+Domain vocabulary, deployment steps, local conventions that differ from Effect UI's defaults: write them here.
 
 ### Layout
 
-- `src/`: the Foldkit app. `src/worker.ts` is the Cloudflare Worker entry: it answers `/api/*` and hands every other request to the app's static assets.
+- `src/`: the Effect UI app. `src/main.ts` mounts it in the browser, and each component sits beside its `.story.test.ts` and `.scene.test.ts`. `src/worker.ts` is the Cloudflare Worker entry: it answers `/api/*` and hands every other request to the app's static assets.
 - `alchemy.run.ts`: the Alchemy stack. It declares the Website, its bindings and the state store, which is on disk under `ALCHEMY_DEV=1` and in the Cloudflare account otherwise.
 - `test/`: Worker tests. They deploy the stack and call it over HTTP.
 
@@ -31,3 +27,5 @@ Alchemy v2 is a beta. https://alchemy.run/llms.txt indexes its docs; add `.md` t
 ### Dependencies
 
 Every version is exact, and pnpm installs nothing published less than 3 days ago. Add a dependency with `pnpm add <package>@<version>`, which saves it without a range.
+
+The only exceptions to the release age are exact versions (`package@version`) in `minimumReleaseAgeExclude` in `pnpm-workspace.yaml`, never a name or a range. The studio adds them, each with the human's explicit permission for that version, and removes them once they are 3 days old. A project never adds one: when a package you need is too new, pick an older version or wait.

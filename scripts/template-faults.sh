@@ -54,7 +54,7 @@ EOF
 }
 fault_unit() {
   # The counter adds two.
-  sed -i.bak 's/count => count + 1/count => count + 2/' src/main.ts
+  sed -i.bak 's/count => count + 1/count => count + 2/' src/Counter.ts
 }
 fault_worker() {
   # The Worker's visit counter adds two.

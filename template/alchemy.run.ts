@@ -7,7 +7,7 @@ import * as Cloudflare from '@alchemy.run/cloudflare'
 
 export const Visits = Cloudflare.KV.Namespace('Visits')
 
-export const Website = Cloudflare.Website.Foldkit('Website', {
+export const Website = Cloudflare.Website.EffectUI('Website', {
   main: 'src/worker.ts',
   env: { VISITS: Visits },
   assets: { runWorkerFirst: ['/api/*'] },
