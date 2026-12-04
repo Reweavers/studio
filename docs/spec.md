@@ -335,7 +335,7 @@ Detail: *How does the human see the studio's loose ends?*.
 
 ## Ticket sources
 
-**The human, filing user reports.** Users are non-developers with no GitHub account who already reach the human directly. The human files each report through the "User report" issue form in the project template, which applies `needs-triage`. Issues are public, so a user's name, email or private data never goes into a report, and the explore task definition forbids quoting any it finds. On the booking app only the calendar owner reports to the human, and a client's name, email or appointment never goes into a report.
+**The human, filing user reports.** Users are non-developers with no GitHub account who already reach the human directly. The human files each report through the "User report" issue form in the project template, which applies `needs-triage`. Issues are public, so a user's name, email or private data never goes into a report, and the explore task definition forbids quoting any it finds. On Sum of a Kind every player reports to the human directly.
 
 - **What stops the same report being filed twice?** The human sees the open issues, and explore's duplicate search catches what the human misses.
 
@@ -353,29 +353,28 @@ Every recurring cost except the Claude subscription, at 2026-11-20 prices. The b
 | --- | --- |
 | Production account, Workers Paid | $5.00 |
 | Preview account, Workers Free | $0 |
-| One domain for the booking app (a `.com`, about $10.46 a year) | about $0.90 |
-| Email sending (Cloudflare Email Sending, 3,000 a month included in Workers Paid) | $0 |
-| Google Calendar API, Cloud project and test Google account | $0 |
+| One domain for Sum of a Kind (a `.com`, about $10.46 a year) | about $0.90 |
+| Durable Objects, within Workers Paid's included usage | $0 |
 | GitHub: free organisation, public repos, Actions, the studio app, Dependabot alerts | $0 |
 | Model tokens beyond the subscription | $0 |
 | **Total** | **about $6** |
 
-- **Ceiling.** About $12: about $5 more if previews move to Paid, and about $0.90 more if the preview account needs its own sending domain, shared by every project's previews.
+- **Ceiling.** About $11: about $5 more if previews move to Paid.
 - **Each later project.** About $1 more if it sends email, because every email provider checked needs a domain the sender owns.
-- **Headroom.** The rest of the $50 aim stays unspent. The likeliest claims on it are Resend Pro ($20 a month) if Cloudflare's email beta proves unfit, and a metered API key if a task is ever moved off the subscription by a deliberate PR.
+- **Headroom.** The rest of the $50 aim stays unspent. The likeliest claim on it is a metered API key if a task is ever moved off the subscription by a deliberate PR.
 
 Detail: *What does the studio cost a month, and in what order are its triggers switched on?*.
 
 ## Rollout
 
-The rollout has two phases. The **wiring phase** proves the studio's wiring on the **scratch project**. The **evidence phase** proves the design on the booking app, the first real project and the only source of evidence for opening the throttle.
+The rollout has two phases. The **wiring phase** proves the studio's wiring on the **scratch project**. The **evidence phase** proves the design on **Sum of a Kind**, the first real project and the only source of evidence for opening the throttle.
 
 **The first trigger** switched on is a PR push starting the baseline checks. The first trigger that spends model usage is the same PR push starting automated review. The first accelerator is the human's `ready-for-agent` label. All three brakes are on before any accelerator.
 
 ### What switches a trigger on
 
 - **PR-triggered tasks** (baseline checks, preview, automated review, rework) arrive with the project template. They are on from a project's first PR and never off.
-- **Label-triggered tasks** (implementer, explore) are on the day the human first applies the label on the booking app. Nothing is configured.
+- **Label-triggered tasks** (implementer, explore) are on the day the human first applies the label on Sum of a Kind. Nothing is configured.
 - **Clocks.** There are five: loose ends (daily), the model-change notice (weekly), upgrade (weekly), sharpen (weekly) and ratchet (daily). Each has a workflow file in the studio repo with no `schedule` line until its turn. Switching one on is one studio PR adding the line, so the rollout can be read in the studio repo's history.
 - **The upgrade's project leg** starts on a merge the human makes in the studio repo, so it is on once built.
 
@@ -396,11 +395,11 @@ Each step is built, shown to stop a deliberate fault, and left on.
    - the human dispatches adoption, and `scratch` gets an adoption PR with that file on its exception list;
    - the human merges it, and the ratchet opens one PR for that file.
 
-   The check stays in the studio, so the booking app starts with it and an empty exception list. Which setting to use is left to the build: the human picks one they want to keep.
+   The check stays in the studio, so Sum of a Kind starts with it and an empty exception list. Which setting to use is left to the build: the human picks one they want to keep.
 9. **Explore.** One invented user report through the issue form.
 10. **Sharpen.** One dispatch by hand on a few review comments left on `scratch`, and the PR closed unmerged. Its weekly clock stays off, so nothing from the scratch project reaches the standards.
 
-The wiring phase ends, and the booking app's repo is created, when every step has stopped its deliberate fault and every build-time check below has an answer or its fallback.
+The wiring phase ends, and Sum of a Kind's repo is created, when every step has stopped its deliberate fault and every build-time check below has an answer or its fallback.
 
 | Build-time check | Step | If it fails |
 | --- | --- | --- |
@@ -412,7 +411,6 @@ The wiring phase ends, and the booking app's repo is created, when every step ha
 | The minimal Cloudflare token permissions for a Foldkit, D1 and Durable Object app | 3 | A finding, not a pass or fail |
 | The Cloudflare state store locks concurrent deploys | 3 | The `prod` concurrency group covers it either way |
 | The PR stage name | 3 | Use `pr-<n>` |
-| Whether the preview account needs its own sending domain to email verified addresses | On the booking app, before its first feature PR | A second domain in the preview account, shared by every project's previews, at about $0.90 a month |
 | Concurrency groups do not cross repos, tested with a throwaway sleeping workflow under one group name in `scratch` and the studio repo | 6 | None needed: every group name carries the repo name from the start, so the check only confirms |
 | `STUDIO_PAUSED` makes the implementer skip while review still runs | 6 | A fault to fix, not a fallback |
 | Posting a review report cancels no run | 6 | A fault to fix, not a fallback |
@@ -420,19 +418,18 @@ The wiring phase ends, and the booking app's repo is created, when every step ha
 | The posting step refuses a model-written commit that adds an exception-list line or an exemption | 7 | A fault to fix, not a fallback |
 | A label the issue form sets at creation fires a `labeled` event | 9 | `issues.yml` also listens for `opened`, and explore starts only if the human opened the issue and it already carries `needs-triage` |
 
-### Evidence phase, on the booking app
+### Evidence phase, on Sum of a Kind
 
-The booking app is a small appointment-booking app: it reads one person's Google calendar and some constraint rules, lets clients book, writes to that calendar and sends reminder emails. The setup script creates it from the project template with empty exception lists. Its users are the calendar owner, who is not the human, and the owner's clients. **Launch** is the day the owner starts taking real bookings.
+Sum of a Kind is a live multiplayer dice game, much like Triple Yahtzee with slightly different rules. Players join a game through its link and a typed name, and play together on their phones' browsers while they talk on a separate video call. It needs no service beyond Cloudflare. Its rules and terms live in its own repo, and the single-player Elm app at `github.com/yarrow/qdice` is a reference for them, not a starting point. The setup script creates it from the project template with empty exception lists. Its users are people the human knows, and the human plays alongside them. **Launch** is the first game in production with a player other than the human. Why a dice game: [ADR 0001](adr/0001-evidence-project-is-a-dice-game.md).
 
 1. **From its first commit:** baseline checks, preview, `prod`, automated review and the daily loose-ends issue. Only the human opens PRs, from local sessions.
-2. **Upgrade's weekly clock:** the day the booking app's repo is created.
-3. **Test Google account and the email restriction:** by hand, before the first feature PR. The stack restricts the email binding to verified destination addresses in every stage but `prod`, and both Google OAuth clients are set "In production", unverified.
-4. **Sharpen's weekly clock:** the day the scratch project is deleted, which is after the booking app's first PR has merged and deployed to production.
-5. **Implementer and rework:** when the human first applies `ready-for-agent`, on the evidence under [Opening the throttle](#opening-the-throttle).
-6. **Ratchet's daily clock:** switched on once the open-agent-PR cap is at 2 and an exception list holds a file, as the same section says. Until then the human can run the ratchet by hand.
-7. **User reports and explore:** at launch, wherever launch falls in this order.
+2. **Upgrade's weekly clock:** the day Sum of a Kind's repo is created.
+3. **Sharpen's weekly clock:** the day the scratch project is deleted, which is after Sum of a Kind's first PR has merged and deployed to production.
+4. **Implementer and rework:** when the human first applies `ready-for-agent`, on the evidence under [Opening the throttle](#opening-the-throttle).
+5. **Ratchet's daily clock:** switched on once the open-agent-PR cap is at 2 and an exception list holds a file, as the same section says. Until then the human can run the ratchet by hand.
+6. **User reports and explore:** at launch, wherever launch falls in this order. A few players send fewer user reports than a business's clients would, so explore's evidence (search G) may come slowly. No ticket source is added to make up for it.
 
-Because the booking app starts from the template, adoption PRs, exception lists and the ratchet get their first real use only when sharpen adds a baseline check or an upgrade PR lists new findings.
+Because Sum of a Kind starts from the template, adoption PRs, exception lists and the ratchet get their first real use only when sharpen adds a baseline check or an upgrade PR lists new findings.
 
 ### The 60-day rule
 
@@ -442,11 +439,11 @@ Detail: *What does the studio cost a month, and in what order are its triggers s
 
 ## Opening the throttle
 
-**Every threshold in this section is advice to the human.** Nothing in the studio reads, counts or enforces one, and nothing loosens a **dial** by itself. They are evidence, not gates. Only the booking app's PRs, review comments and tickets count; nothing on the scratch project does.
+**Every threshold in this section is advice to the human.** Nothing in the studio reads, counts or enforces one, and nothing loosens a **dial** by itself. They are evidence, not gates. Only Sum of a Kind's PRs, review comments and tickets count; nothing on the scratch project does.
 
 ### Before the implementer is first used
 
-All five, on the booking app:
+All five, on Sum of a Kind:
 
 | Evidence | Threshold | Counted with |
 | --- | --- | --- |
@@ -498,16 +495,16 @@ The last dial, shut. Whether some kind of agent PR may merge without the human i
 
 ### Searches
 
-GitHub issue searches. Replace `ORG` (the organisation), `BOOKING` (the booking app's repo), `STUDIO` (the studio repo), `HUMAN` (the human's login) and `APP` (the studio app's slug). Each search narrows; the human counts what it returns. None has been run, and the `app/` forms are the least certain.
+GitHub issue searches. Replace `ORG` (the organisation), `GAME` (Sum of a Kind's repo), `STUDIO` (the studio repo), `HUMAN` (the human's login) and `APP` (the studio app's slug). Each search narrows; the human counts what it returns. None has been run, and the `app/` forms are the least certain.
 
-- **A.** `repo:ORG/BOOKING is:pr is:merged author:HUMAN` gives the merged PRs the human opened. Open each to see its review report.
-- **B.** `repo:ORG/BOOKING is:pr is:merged author:HUMAN commenter:HUMAN sort:updated-desc` gives those the human commented on. In the last 10 merged, count the replies that dispute a blocking finding.
+- **A.** `repo:ORG/GAME is:pr is:merged author:HUMAN` gives the merged PRs the human opened. Open each to see its review report.
+- **B.** `repo:ORG/GAME is:pr is:merged author:HUMAN commenter:HUMAN sort:updated-desc` gives those the human commented on. In the last 10 merged, count the replies that dispute a blocking finding.
 - **C.** `repo:ORG/STUDIO is:pr is:merged author:app/APP` gives the studio app's merged PRs in the studio repo. At least one must be a sharpen PR; the rest are upgrade PRs.
 - **D.** `org:ORG commenter:app/APP updated:>=YYYY-MM-DD`, with the date two weeks back, gives the threads the studio app commented on. Read its failure comments for the reason. Failed scheduled runs are in each repo's Actions tab.
-- **E.** `repo:ORG/BOOKING is:pr is:merged author:app/APP -head:studio/upgrade` gives the merged agent PRs without the upgrade PRs. Skip the adoption PRs by eye: their branches start `studio/adopt-`. Open each remaining one's Commits tab for commits by the human.
-- **F.** `repo:ORG/BOOKING is:pr author:app/APP` gives every agent PR. Count those where the studio app commented the findings that still stand after 3 rounds. Adding `label:ready-for-human` finds the ones still labelled.
-- **G.** `repo:ORG/BOOKING is:issue commenter:app/APP in:comments "easy call"` gives the issues explore called easy. Compare each with what the human then did.
-- **H.** `repo:ORG/BOOKING is:pr is:merged author:app/APP in:title "Ratchet:"` gives the merged ratchet PRs. Open each one's Commits tab for `Studio-Rework` trailers.
+- **E.** `repo:ORG/GAME is:pr is:merged author:app/APP -head:studio/upgrade` gives the merged agent PRs without the upgrade PRs. Skip the adoption PRs by eye: their branches start `studio/adopt-`. Open each remaining one's Commits tab for commits by the human.
+- **F.** `repo:ORG/GAME is:pr author:app/APP` gives every agent PR. Count those where the studio app commented the findings that still stand after 3 rounds. Adding `label:ready-for-human` finds the ones still labelled.
+- **G.** `repo:ORG/GAME is:issue commenter:app/APP in:comments "easy call"` gives the issues explore called easy. Compare each with what the human then did.
+- **H.** `repo:ORG/GAME is:pr is:merged author:app/APP in:title "Ratchet:"` gives the merged ratchet PRs. Open each one's Commits tab for `Studio-Rework` trailers.
 - **I.** Search E with `sort:updated-desc`. Skipping adoption PRs again, check the newest 20 for commits by the human.
 
 Detail: *What does the studio cost a month, and in what order are its triggers switched on?*, *How do the implementer and rework tasks work?*, *What did writing the spec leave unsettled?*.
@@ -524,9 +521,8 @@ Detail: *What does the studio cost a month, and in what order are its triggers s
 ### For each project
 
 - **Create it.** Run the setup script. It creates the repo, pushes `template/`, and applies "Collaborators only", the ruleset with the exact required check names, the `preview` and `production` environments and the studio app's access. It also creates the seven labels the tasks use (`ready-for-agent`, `agent-working`, `needs-info`, `ready-for-human`, `needs-triage`, `ratchet-skipped`, `upgrade-skipped`) from a list kept in the project template, and `studio-loose-ends` in the studio repo. The issue form silently drops a label that does not exist, so they exist before the first issue. How a label added later reaches existing projects is left to the build. The script pauses for the production Cloudflare token, made by hand in the dashboard with permissions trimmed to what the app uses.
-- **Domain.** Register one by hand in the production account if the project sends email, and check that auto-renew is on.
+- **Domain.** Register one by hand in the production account if the project sends email or wants its own address, as Sum of a Kind does, and check that auto-renew is on.
 - **The app's own secrets.** A test value in `preview`, the real value in `production`.
-- **The booking app.** A Google Cloud project, a test Google account with its own calendar, and both OAuth clients set "In production", unverified.
 - **Template changes** to the Alchemy stack and `AGENTS.md`, applied by hand from the links in an upgrade PR.
 - **Retire it.** From the checklist in the studio repo, written as the scratch project is deleted: delete the repo, destroy its stages in both Cloudflare accounts, remove its production token.
 
@@ -583,17 +579,16 @@ Facts the design rests on that no primary source or test has confirmed. Almost e
 
 **Cloudflare and the stack**
 
-- Alchemy v2 is a beta, Cloudflare Email Sending is a public beta, and the Oxlint route for Effect diagnostics is labelled experimental.
-- Whether an Effect 4 Worker fits Free's 10 ms CPU cap. Production avoids the question by being on Paid; previews run on Free.
+- Alchemy v2 is a beta, and the Oxlint route for Effect diagnostics is labelled experimental.
+- Whether an Effect 4 Worker and a game's Durable Object, holding its players' WebSockets, fit Free's 10 ms CPU cap. Production avoids the question by being on Paid; previews run on Free.
 - Whether coverage works for the Worker test inside workerd. It is reported only if it does.
 - Timings of the baseline checks on a GitHub-hosted runner, and install time. Each gate took under 5 seconds on a laptop.
 - The registrar's price, which comes from a third-party tracker.
 - That Cloudflare's registrar renews a domain automatically by default.
 
-**The booking app**
+**Sum of a Kind**
 
-- That verifying a Google client for sensitive scopes is free, and the sensitivity label of each Calendar scope. The design stays unverified, under 100 users.
-- Whether a Cloudflare email to several recipients counts once or per recipient.
+- Whether Workers Free's Durable Objects hold the game's WebSockets well enough for a preview played on phones.
 
 ## Sources
 
@@ -622,3 +617,4 @@ Every decision, in the order it was made:
 21. *Which project is the studio proven on first?*
 22. *What does the studio cost a month, and in what order are its triggers switched on?*
 23. *What did writing the spec leave unsettled?*
+24. [ADR 0001](adr/0001-evidence-project-is-a-dice-game.md): the evidence project is a dice game, not a booking app (2026-12-04)
