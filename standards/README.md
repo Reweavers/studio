@@ -40,7 +40,7 @@ Standards are added, changed and retired by the sharpen task's PRs, which the hu
 - [No explicit any](no-explicit-any.md)
 - [An unused binding starts with an underscore](unused-bindings-start-with-underscore.md)
 - [Suppress one line, never the rule](suppress-one-line-not-the-rule.md)
-- [Every lint rule turned off is recorded with its reason](rules-turned-off-are-recorded.md)
+- [Every lint rule the studio turns off is recorded with its reason](rules-turned-off-are-recorded.md)
 
 ## Writing
 

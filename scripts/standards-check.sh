@@ -16,8 +16,14 @@ cd "$dir"
 
 problems=()
 
-# The standards the index links to (local .md files, not other links), one per line.
-listed="$(grep -oE '\]\([^):/]+\.md\)' README.md | sed -E 's/^\]\((.*)\)$/\1/' | sort -u)"
+if [[ ! -f README.md ]]; then
+  echo "$dir: no README.md, the standards index" >&2
+  exit 1
+fi
+
+# The standards the index links to (local .md files, not other links), one
+# per line. An index that lists none leaves it empty.
+listed="$({ grep -oE '\]\([^):/]+\.md\)' README.md || true; } | sed -E 's/^\]\((.*)\)$/\1/' | sort -u)"
 
 for file in *.md; do
   [[ "$file" == README.md ]] && continue

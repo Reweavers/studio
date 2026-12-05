@@ -16,51 +16,59 @@ check="$studio_root/scripts/standards-check.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/standards-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-faults=(unlisted dangling rule why source)
+faults=(unlisted dangling rule why source rule_twice)
 
-# The first standard the index lists, so each fault has a file to break.
-first_standard() {
-  grep -oE '\]\([^):/]+\.md\)' README.md | head -n1 | sed -E 's/^\]\((.*)\)$/\1/'
-}
-
-# Each fault is one small edit, and the word the check's output must contain.
+# Each fault is one small edit to $standard, the first standard on the clean
+# copy, and sets $expected to what the check's output must name.
 fault_unlisted() {
   # A standard nobody added to the index.
-  cp "$(first_standard)" unlisted-standard.md
-  echo "unlisted-standard.md"
+  cp "$standard" unlisted-standard.md
+  expected="unlisted-standard.md: not listed"
 }
 fault_dangling() {
   # An index entry whose file is gone.
-  local file
-  file="$(first_standard)"
-  rm "$file"
-  echo "$file"
+  rm "$standard"
+  expected="lists $standard"
 }
-fault_rule() {
-  local file
-  file="$(first_standard)"
-  sed -i.bak '/^\*\*Rule\.\*\*/d' "$file" && rm "$file.bak"
-  echo "Rule"
+drop_part() {
+  sed -i.bak "/^\*\*$1\.\*\*/d" "$standard"
+  rm "$standard.bak"
+  expected="$standard: needs one **$1.**"
 }
-fault_why() {
-  local file
-  file="$(first_standard)"
-  sed -i.bak '/^\*\*Why\.\*\*/d' "$file" && rm "$file.bak"
-  echo "Why"
-}
+fault_rule() { drop_part Rule; }
+fault_why() { drop_part Why; }
 fault_source() {
   # The label is there but says nothing.
-  local file
-  file="$(first_standard)"
-  sed -i.bak 's/^\*\*Source\.\*\*.*/**Source.**/' "$file" && rm "$file.bak"
-  echo "Source"
+  sed -i.bak 's/^\*\*Source\.\*\*.*/**Source.**/' "$standard"
+  rm "$standard.bak"
+  expected="$standard: needs one **Source.**"
+}
+fault_rule_twice() {
+  # Two rules in one file.
+  printf '\n**Rule.** A second rule.\n' >>"$standard"
+  expected="$standard: needs one **Rule.**"
 }
 
 fresh_copy() {
   rm -rf "$work/standards"
   cp -R "$studio_root/standards" "$work/standards"
   cd "$work/standards"
+  standard="$(find . -maxdepth 1 -name '*.md' ! -name README.md | sed 's|^\./||' | sort | head -n1)"
+  [[ -n "$standard" ]] || {
+    echo "No standard in standards/ to make faults with." >&2
+    exit 1
+  }
 }
+
+if (($# > 0)); then
+  faults=("$@")
+fi
+for fault in "${faults[@]}"; do
+  if ! declare -F "fault_$fault" >/dev/null; then
+    echo "No fault named $fault." >&2
+    exit 2
+  fi
+done
 
 wrong=0
 
@@ -73,18 +81,15 @@ else
   exit 1
 fi
 
-if (($# > 0)); then
-  faults=("$@")
-fi
-
 for fault in "${faults[@]}"; do
   fresh_copy
-  expected="$("fault_$fault")"
+  # Called directly, not in $(...), so a failed edit stops the script.
+  "fault_$fault"
   if output="$(bash "$check" "$work/standards" 2>&1)"; then
     echo "WRONG  $fault: the check passed"
     wrong=1
   elif [[ "$output" != *"$expected"* ]]; then
-    echo "WRONG  $fault: the check failed without naming $expected:"
+    echo "WRONG  $fault: the check failed without naming '$expected':"
     echo "$output"
     wrong=1
   else
