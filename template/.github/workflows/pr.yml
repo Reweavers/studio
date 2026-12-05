@@ -1,0 +1,24 @@
+# Studio-owned: written by the studio, updated by its upgrade PRs. Change it
+# in the studio repo's `template/`, never here.
+#
+# Callers hold only triggers, concurrency, permissions and named secrets. The
+# job name `checks` is a contract: the ruleset requires `checks / pnpm check`.
+
+name: pr
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+# One group per PR: a new push cancels the run on the old commit.
+concurrency:
+  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # No secrets.
+  checks:
+    uses: Reweavers/studio/.github/workflows/checks.yml@main

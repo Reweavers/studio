@@ -16,6 +16,8 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 - The design is `docs/spec.md`; each ticket links the sections it builds on.
 - Changing `template/`: run `scripts/template-faults.sh`. A new or changed gate in `template/scripts/check.sh` gets a `fault_<gate>` there.
+- `scripts/setup-project.sh` creates a project and reads its settings back. A PR that changes `template/.github/labels.json` says to run it with `--labels` once merged (ADR 0002).
+- The required check is named `checks / pnpm check`: the `checks` job of `template/.github/workflows/pr.yml` and the `pnpm check` job of `.github/workflows/checks.yml`. Renaming either changes every project's ruleset.
 
 ## Preferences
 

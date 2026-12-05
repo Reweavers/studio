@@ -1,0 +1,46 @@
+# Studio PRs that change the template or the fault script: prove each gate
+# still fails on its deliberate fault. Any WRONG line fails the check.
+
+name: template faults
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - template/**
+      - scripts/template-faults.sh
+      - .github/workflows/template-faults.yml
+
+concurrency:
+  group: ${{ github.repository }}-template-faults-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  template-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: template/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: template/.node-version
+          package-manager-cache: false
+
+      - run: |
+          status=0
+          scripts/template-faults.sh 2>&1 | tee faults.log || status=$?
+          if grep -q '^WRONG' faults.log; then
+            echo "::error::A gate no longer fails on its deliberate fault: see the WRONG lines above."
+            exit 1
+          fi
+          exit "$status"
