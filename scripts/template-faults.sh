@@ -67,7 +67,8 @@ fault_worker_remote() {
     alchemy.run.ts
 }
 # Text the log must contain, for faults whose gate could fail for other reasons.
-expected_text_worker_remote='CredentialsRequired'
+# Alchemy names the resource that needs the cloud, with CI set or not.
+expected_text_worker_remote='These resources require Cloudflare credentials'
 
 reset() {
   git checkout -q -- .
