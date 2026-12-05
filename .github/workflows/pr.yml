@@ -1,0 +1,36 @@
+# The studio repo's own PRs: lint every workflow, and run the PR branch's
+# checks workflow against the project template. Nothing deploys from here.
+
+name: pr
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The studio's workflows and the template's callers. shellcheck, which
+      # the runner image carries, lints each `run:` script too.
+      - run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color .github/workflows/*.yml template/.github/workflows/*.yml
+
+  # The PR branch's copy, so a change to checks.yml is tested before projects
+  # pick it up from main.
+  checks:
+    uses: ./.github/workflows/checks.yml
+    with:
+      working-directory: template

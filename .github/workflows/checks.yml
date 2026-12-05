@@ -1,0 +1,74 @@
+# The baseline checks, reusable. Every project's `pr.yml` calls it at `@main`,
+# and the studio repo's own PRs call the PR branch's copy against `template/`.
+#
+# One job, so one status check: `<caller job> / pnpm check`. A project's
+# ruleset requires that name, so renaming this job breaks every project's
+# merges until its ruleset follows.
+#
+# It receives no secrets and reads only the git host.
+
+name: checks
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: The project's root inside the repo: `.` for a project, `template` for the studio repo.
+        type: string
+        default: .
+
+permissions:
+  contents: read
+
+jobs:
+  pnpm-check:
+    name: pnpm check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.working-directory }}/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.working-directory }}/.node-version
+          package-manager-cache: false
+
+      # Runs every gate, the frozen install first, and fails if any failed.
+      - run: pnpm check
+
+      # Coverage is reported, never gated: these run whether or not a gate failed.
+      - name: Coverage to the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          summary=coverage/coverage-summary.json
+          if [[ ! -f "$summary" ]]; then
+            echo "No coverage: the unit gate wrote no $summary." >>"$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "### Coverage"
+            echo
+            echo "| | Lines | Statements | Functions | Branches |"
+            echo "| --- | --- | --- | --- | --- |"
+            jq -r 'to_entries[]
+              | (if .key == "total" then "**Total**" else (.key | sub("^.*?/src/"; "src/")) end) as $name
+              | .value as $v
+              | "| \($name) | \($v.lines.pct)% | \($v.statements.pct)% | \($v.functions.pct)% | \($v.branches.pct)% |"' "$summary"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: ${{ inputs.working-directory }}/coverage/
+          if-no-files-found: warn
