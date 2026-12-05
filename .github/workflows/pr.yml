@@ -1,5 +1,6 @@
-# The studio repo's own PRs: lint every workflow, and run the PR branch's
-# checks workflow against the project template. Nothing deploys from here.
+# The studio repo's own PRs: lint every workflow, check the standards index,
+# and run the PR branch's checks workflow against the project template.
+# Nothing deploys from here.
 
 name: pr
 
@@ -27,6 +28,18 @@ jobs:
       - run: |
           bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
           ./actionlint -color .github/workflows/*.yml template/.github/workflows/*.yml
+
+  # The standards index against the files in standards/, and proof that the
+  # check catches each kind of drift.
+  standards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/standards-check.sh
+      - run: scripts/standards-faults.sh
 
   # The PR branch's copy, so a change to checks.yml is tested before projects
   # pick it up from main.
