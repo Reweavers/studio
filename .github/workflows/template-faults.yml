@@ -37,6 +37,7 @@ jobs:
           package-manager-cache: false
 
       - run: |
+          set -o pipefail
           status=0
           scripts/template-faults.sh 2>&1 | tee faults.log || status=$?
           if grep -q '^WRONG' faults.log; then

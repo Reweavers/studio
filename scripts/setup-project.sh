@@ -56,19 +56,24 @@ labels_json() { git show "$1:template/.github/labels.json"; }
 create_repo() {
   local repo="$1" commit="$2" work
   if gh repo view "$repo" >/dev/null 2>&1; then
-    echo "$repo exists: pushing nothing, re-applying settings."
-    return
-  fi
-  if [[ -t 0 ]]; then
-    read -r -p "Create the PUBLIC repo $repo from the template at ${commit:0:7}? [y/N] " reply
-    [[ "$reply" =~ ^[Yy] ]] || die "not created"
+    if [[ "$(gh repo view "$repo" --json isEmpty --jq .isEmpty)" != true ]]; then
+      echo "$repo exists: pushing nothing, re-applying settings."
+      return
+    fi
+    echo "$repo exists but is empty, as a failed push leaves it: pushing the template."
+  else
+    if [[ -t 0 ]]; then
+      read -r -p "Create the PUBLIC repo $repo from the template at ${commit:0:7}? [y/N] " reply
+      [[ "$reply" =~ ^[Yy] ]] || die "not created"
+    fi
+    gh repo create "$repo" --public \
+      --description "A project of the studio, created from its project template."
   fi
   work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
   git archive "$commit" template | tar -x -C "$work" --strip-components=1
   jq -n --arg studio "$studio_slug" --arg commit "$commit" \
     '{studio: $studio, commit: $commit}' >"$work/$STAMP"
-  gh repo create "$repo" --public \
-    --description "A project of the studio, created from its project template."
   (
     cd "$work"
     git init -q -b main
@@ -76,8 +81,7 @@ create_repo() {
     git commit -q -m "Create from the studio's project template at ${commit:0:7}"
     git push -q "https://github.com/$repo.git" main
   )
-  rm -rf "$work"
-  echo "Created $repo from ${commit:0:7}."
+  echo "Pushed the template at ${commit:0:7} to $repo."
 }
 
 apply_settings() {
@@ -135,7 +139,7 @@ JSON
   done < <(gh api "repos/$repo/environments/production/deployment-branch-policies" \
     --jq '.branch_policies[] | select(.name != "main" or .type != "branch") | .id')
   if ! gh api "repos/$repo/environments/production/deployment-branch-policies" \
-    --jq '.branch_policies[] | select(.name == "main" and .type == "branch") | .id' | grep -q .; then
+    --jq '.branch_policies[] | select(.name == "main" and .type == "branch") | .id' | grep . >/dev/null; then
     gh api -X POST "repos/$repo/environments/production/deployment-branch-policies" \
       -f name=main -f type=branch >/dev/null
   fi
@@ -176,7 +180,7 @@ apply_labels() {
 
 apply_studio_label() {
   if gh label list -R "$studio_slug" --json name --jq '.[].name' --limit 500 |
-    grep -qx "$LOOSE_ENDS_LABEL"; then
+    grep -x "$LOOSE_ENDS_LABEL" >/dev/null; then
     return
   fi
   gh label create "$LOOSE_ENDS_LABEL" -R "$studio_slug" --color ededed \
@@ -197,7 +201,7 @@ apply_dependabot() {
 # ── Read back ──────────────────────────────────────────────────────────────
 
 check_project() {
-  local repo="$1" json stamp commit labels want have rules ruleset
+  local repo="$1" json stamp commit labels want want_labels have rules ruleset
   echo "Reading back $repo:"
   if ! json="$(gh api "repos/$repo" 2>/dev/null)"; then
     bad "$repo doesn't exist"
@@ -209,6 +213,7 @@ check_project() {
   echo "-      Issues' 'Collaborators only' has no API to read it back"
 
   # Stamp: on the default branch, naming a commit on the studio's main.
+  git fetch -q origin main
   if stamp="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/$STAMP" 2>/dev/null)"; then
     commit="$(jq -r .commit <<<"$stamp")"
     if [[ "$(jq -r .studio <<<"$stamp")" == "$studio_slug" ]] &&
@@ -224,11 +229,11 @@ check_project() {
 
   # Ruleset: active on the default branch, PRs only, the one required check
   # from GitHub Actions, nobody bypasses.
-  ruleset="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$RULESET\") | .id")"
+  ruleset="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$RULESET\") | .id" || true)"
   if [[ -z "$ruleset" ]]; then
     bad "no ruleset $RULESET"
   else
-    rules="$(gh api "repos/$repo/rulesets/$ruleset")"
+    rules="$(gh api "repos/$repo/rulesets/$ruleset" || echo '{}')"
     jq -e --arg check "$REQUIRED_CHECK" --argjson app "$GITHUB_ACTIONS_APP_ID" '
       .enforcement == "active"
       and .conditions.ref_name.include == ["~DEFAULT_BRANCH"]
@@ -245,7 +250,7 @@ check_project() {
     bad "no preview environment"
   if json="$(gh api "repos/$repo/environments/production" 2>/dev/null)"; then
     have="$(gh api "repos/$repo/environments/production/deployment-branch-policies" \
-      --jq '[.branch_policies[] | "\(.type):\(.name)"] | join(",")')"
+      --jq '[.branch_policies[] | "\(.type):\(.name)"] | join(",")' || true)"
     [[ "$(jq -c .deployment_branch_policy <<<"$json")" == '{"protected_branches":false,"custom_branch_policies":true}' &&
       "$have" == "branch:main" ]] && ok "environment: production, from main only" ||
       bad "production isn't limited to main: $(jq -c .deployment_branch_policy <<<"$json") [$have]"
@@ -257,21 +262,23 @@ check_project() {
   json="$(studio_installation)"
   if [[ "$(jq -r .repository_selection <<<"$json")" == all ]] ||
     gh api "user/installations/$(jq -r .id <<<"$json")/repositories" --paginate \
-      --jq ".repositories[].full_name" | grep -qx "$repo"; then
+      --jq ".repositories[].full_name" | grep -x "$repo" >/dev/null; then
     ok "studio app: has access"
   else
     bad "the studio app's installation doesn't include $repo"
   fi
 
   # Labels, as the template at the stamp's commit lists them.
-  labels="$(gh label list -R "$repo" --limit 500 --json name,color,description)"
+  labels="$(gh label list -R "$repo" --limit 500 --json name,color,description || echo '[]')"
+  # Outside the loop, so a commit missing from this clone stops the script.
+  want_labels="$(labels_json "$commit" | jq -c '.[] | {name, color, description}')"
   while IFS= read -r want; do
     have="$(jq -c --argjson w "$want" '.[] | select(.name == $w.name) | {name, color, description}' <<<"$labels")"
     [[ "$have" == "$want" ]] && ok "label: $(jq -r .name <<<"$want")" ||
       bad "label $(jq -r .name <<<"$want"): want $want, have ${have:-nothing}"
-  done < <(labels_json "$commit" | jq -c '.[] | {name, color, description}')
+  done <<<"$want_labels"
 
-  gh label list -R "$studio_slug" --json name --jq '.[].name' --limit 500 | grep -qx "$LOOSE_ENDS_LABEL" &&
+  gh label list -R "$studio_slug" --json name --jq '.[].name' --limit 500 | grep -x "$LOOSE_ENDS_LABEL" >/dev/null &&
     ok "label $LOOSE_ENDS_LABEL in $studio_slug" || bad "no $LOOSE_ENDS_LABEL label in $studio_slug"
 
   gh api "repos/$repo/vulnerability-alerts" >/dev/null 2>&1 && ok "Dependabot alerts: on" ||
@@ -310,8 +317,8 @@ case "${1:-}" in
     done
     ;;
   "" | -*)
-    sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
-    exit 1
+    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+    [[ "${1:-}" == --help ]]
     ;;
   *)
     repo="$ORG/$1"
