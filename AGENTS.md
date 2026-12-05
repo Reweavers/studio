@@ -16,6 +16,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 - The design is `docs/spec.md`; each ticket links the sections it builds on.
 - Changing `template/`: run `scripts/template-faults.sh`. A new or changed gate in `template/scripts/check.sh` gets a `fault_<gate>` there.
+- Changing `standards/`: run `scripts/standards-check.sh`. A change to the check gets a `fault_<what>` in `scripts/standards-faults.sh`.
 - `scripts/setup-project.sh` creates a project and reads its settings back. A PR that changes `template/.github/labels.json` says to run it with `--labels` once merged (ADR 0002).
 
 ## Preferences

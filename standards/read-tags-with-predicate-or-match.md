@@ -2,6 +2,6 @@
 
 **Rule.** Tell a tagged value's variants apart with `Predicate.isTagged` or `Match`, not by reading `._tag` directly.
 
-**Why.** Both narrow the type for the rest of the branch, and `Match` can be made exhaustive, so adding a variant fails the build where it is not yet handled.
+**Why.** `Match` can be made exhaustive, so adding a variant fails the build wherever it is not yet handled, and `Predicate.isTagged` also works on an `unknown` value, where reading `._tag` does not type-check.
 
-**Source.** topstone, `AGENTS.md` ("Lint rules"), where Oxlint's `no-underscore-dangle` forces it.
+**Source.** topstone, `AGENTS.md` ("Lint rules"), where Oxlint's `no-underscore-dangle` enforces it; the project template does not turn that rule on, so here it is a review rule only.
