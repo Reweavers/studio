@@ -54,7 +54,7 @@ labels_json() { git show "$1:template/.github/labels.json"; }
 # ── Apply ──────────────────────────────────────────────────────────────────
 
 create_repo() {
-  local repo="$1" commit="$2" work
+  local repo="$1" commit="$2"
   if gh repo view "$repo" >/dev/null 2>&1; then
     if [[ "$(gh repo view "$repo" --json isEmpty --jq .isEmpty)" != true ]]; then
       echo "$repo exists: pushing nothing, re-applying settings."
@@ -69,8 +69,9 @@ create_repo() {
     gh repo create "$repo" --public \
       --description "A project of the studio, created from its project template."
   fi
+  # Global, not local: the EXIT trap runs after this function has returned.
   work="$(mktemp -d)"
-  trap 'rm -rf "$work"' EXIT
+  trap 'rm -rf "${work:-}"' EXIT
   git archive "$commit" template | tar -x -C "$work" --strip-components=1
   jq -n --arg studio "$studio_slug" --arg commit "$commit" \
     '{studio: $studio, commit: $commit}' >"$work/$STAMP"
