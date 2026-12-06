@@ -16,7 +16,7 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/template-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-faults=(install format types lint effect unit worker worker_remote)
+faults=(install format types lint lint_correctness effect unit worker worker_remote)
 
 rsync -a --exclude node_modules --exclude .alchemy --exclude coverage \
   "$studio_root/template/" "$work/"
@@ -43,11 +43,18 @@ fault_lint() {
   # A type assertion, which the scaffold's Oxlint settings forbid.
   printf "\nexport const asserted = 1 as number\n" >>src/worker.ts
 }
+fault_lint_correctness() {
+  # A debugger statement, which Oxlint's correctness category forbids. Fails
+  # if that category is switched off again in .oxlintrc.json.
+  printf "\nexport function pause(): void {\n  debugger\n}\n" >>src/worker.ts
+}
 fault_effect() {
-  # A floating Effect: built and never run.
+  # A floating Effect: built and never run. The generator yields once, so
+  # Oxlint's require-yield leaves it to the effect gate.
   cat >>alchemy.run.ts <<'EOF'
 
 export const lost = Effect.gen(function* () {
+  yield* Effect.void
   Effect.log('never logged')
 })
 EOF
