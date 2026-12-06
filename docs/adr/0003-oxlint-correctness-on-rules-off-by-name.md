@@ -1,4 +1,4 @@
-# The template's Oxlint configs turn off three things, each for a reason
+# The template runs Oxlint's correctness rules, and turns a rule off only by name, with its reason
 
 The project template has two Oxlint configs: `.oxlintrc.json`, run by the lint gate, and `.oxlintrc.effect.json`, run by the effect gate. Both come from `create-foldkit-app` 0.41.0's `templates/base/`, which gives no reason for anything it turns off. Between them they now turn off one category and two rules, each kept for the reason below:
 
