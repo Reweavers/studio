@@ -10,7 +10,7 @@ Standards are added, changed and retired by the sharpen task's PRs, which the hu
 - [Fail with return yield*](return-yield-errors.md)
 - [Errors are tagged Schema classes](tagged-errors.md)
 - [Parse untrusted data with Schema](schema-for-untrusted-data.md)
-- [Behaviour lives in services](services-for-behaviour.md)
+- [Services for behaviour with a seam](services-for-behaviour.md)
 - [Use the Predicate module for type guards](predicate-module.md)
 - [Read a tag with Predicate.isTagged or Match](read-tags-with-predicate-or-match.md)
 - [DateTime and Clock, not Date](datetime-not-date.md)
