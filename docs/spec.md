@@ -116,7 +116,7 @@ The **baseline checks** are studio-owned, one rule or setting each. A project ma
    - a frozen install of the exact-pinned set (`pnpm install --frozen-lockfile`);
    - format (`oxfmt --check`);
    - plain `tsc --noEmit` on TypeScript 7 over `src/`, `test/` and `alchemy.run.ts`;
-   - Oxlint with the scaffold's own rules and no framework plugin (Effect UI has none), over every TypeScript file;
+   - Oxlint with the scaffold's own rules plus its correctness category, and no framework plugin (Effect UI has none), over every TypeScript file; every rule the two Oxlint configs turn off is in [ADR 0003](adr/0003-template-lint-rules-turned-off.md);
    - Effect diagnostics, through the Oxlint route only;
    - unit tests (`vitest run`), with V8 coverage written to the job summary and uploaded as an artifact, reported and never gated;
    - the Worker test on local workerd with `ALCHEMY_DEV=1`, needing no credentials.
