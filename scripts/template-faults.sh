@@ -65,7 +65,7 @@ fault_unit() {
 }
 fault_worker() {
   # The Worker's visit counter adds two.
-  sed -i.bak "s/Number(stored ?? '0') + 1/Number(stored ?? '0') + 2/" src/worker.ts
+  sed -i.bak 's/const next = visits + 1/const next = visits + 2/' src/worker.ts
 }
 fault_worker_remote() {
   # The KV namespace uses the real cloud even in dev, which needs credentials
