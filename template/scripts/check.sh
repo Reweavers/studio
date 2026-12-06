@@ -4,7 +4,16 @@
 # and never changes this file.
 #
 # Runs every baseline check in order, keeps going past a failure, prints one
-# PASS or FAIL line per gate, and exits non-zero if any gate failed.
+# PASS, FAIL or EXEMPT line per gate, and exits non-zero if any gate failed.
+#
+# A per-file gate names the files it fails on, and passes when each of them is
+# on its exception list, checks/exceptions/<gate>.txt. A gate the project has
+# an exemption from, checks/exemptions/<gate>.md, is skipped. See
+# checks/README.md.
+#
+# With CHECK_RESULTS_DIR set, it also writes there what the checks job's
+# ratchet verdict reads: `gates`, one `<gate>\t<file|project>` line per gate,
+# and `failing/<gate>`, the files each per-file gate that ran fails on.
 
 set -uo pipefail
 
@@ -13,32 +22,80 @@ cd "$(dirname "$0")/.."
 # The Worker gate gets an empty Alchemy home, so a saved login in ~/.alchemy
 # can't be used: any resource that needs the real cloud fails the gate.
 alchemy_home="$(mktemp -d)"
-trap 'rm -rf "$alchemy_home"' EXIT
+output="$(mktemp)"
+trap 'rm -rf "$alchemy_home" "$output"' EXIT
 
-# name | command. Warnings fail every gate that can emit them.
+# name | files | command. `files` names the parser that reads, from the
+# command's output, the files a per-file gate fails on; a whole-project gate
+# has none. Warnings fail every gate that can emit them.
 checks=(
-  "install|pnpm install --frozen-lockfile"
-  "format|pnpm exec oxfmt --check"
-  "types|pnpm exec tsc --noEmit"
-  "lint|pnpm exec oxlint --deny-warnings ."
-  "effect|pnpm exec effect-tsgo patch --no-typescript --oxlint && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings ."
-  "unit|pnpm exec vitest run --coverage"
-  "worker|env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts"
+  "install||pnpm install --frozen-lockfile"
+  "format|paths|pnpm exec oxfmt --list-different"
+  "types|tsc|pnpm exec tsc --noEmit --pretty false"
+  "lint|unix|pnpm exec oxlint --deny-warnings --format unix ."
+  "effect|unix|pnpm exec effect-tsgo patch --no-typescript --oxlint >&2 && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings --format unix ."
+  "unit||pnpm exec vitest run --coverage"
+  "worker||env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts"
 )
+
+# The files a per-file gate's output names, one per line, from the project
+# root, sorted.
+files_paths() { sed -n 's|^\./||; /^[^[:space:]]/p'; }
+files_tsc() { sed -n 's|^\./||; s|^\(.*\)([0-9]*,[0-9]*): error .*|\1|p'; }
+files_unix() { sed -n 's|^\./||; s|^\([^:]*\):[0-9]*:[0-9]*: .*|\1|p'; }
+
+# The gate's exception list, without blank lines.
+listed() { sed '/^[[:space:]]*$/d' "checks/exceptions/$1.txt" 2>/dev/null | sort -u; }
+
+results="${CHECK_RESULTS_DIR:-}"
+if [[ -n "$results" ]]; then
+  rm -rf "$results"
+  mkdir -p "$results/failing"
+  : >"$results/gates"
+fi
 
 summary=()
 failed=0
 
 for gate in "${checks[@]}"; do
   name="${gate%%|*}"
-  command="${gate#*|}"
+  rest="${gate#*|}"
+  parser="${rest%%|*}"
+  command="${rest#*|}"
+  kind=project
+  [[ -n "$parser" ]] && kind="file"
+  [[ -n "$results" ]] && printf '%s\t%s\n' "$name" "$kind" >>"$results/gates"
   echo
+  if [[ -f "checks/exemptions/$name.md" ]]; then
+    echo "── $name: exempt, see checks/exemptions/$name.md"
+    summary+=("EXEMPT  $name")
+    continue
+  fi
   echo "── $name: $command"
-  if bash -c "$command"; then
+  status=0
+  bash -c "$command" | tee "$output" || status=$?
+
+  if [[ -z "$parser" ]]; then
+    ((status == 0)) && summary+=("PASS  $name") || { summary+=("FAIL  $name"); failed=1; }
+    continue
+  fi
+
+  failing="$("files_$parser" <"$output" | sort -u)"
+  [[ -n "$results" ]] && printf '%s' "${failing:+$failing$'\n'}" >"$results/failing/$name"
+  unlisted="$(comm -23 <(printf '%s' "${failing:+$failing$'\n'}") <(listed "$name"))"
+  if ((status == 0)); then
     summary+=("PASS  $name")
-  else
+  elif [[ -z "$failing" ]]; then
+    echo "$name failed without naming a file."
     summary+=("FAIL  $name")
     failed=1
+  elif [[ -n "$unlisted" ]]; then
+    echo "$name fails on files its exception list doesn't name: $(tr '\n' ' ' <<<"$unlisted")"
+    summary+=("FAIL  $name")
+    failed=1
+  else
+    echo "$name fails only on files its exception list names: $(tr '\n' ' ' <<<"$failing")"
+    summary+=("PASS  $name ($(wc -l <<<"$failing" | tr -d ' ') listed)")
   fi
 done
 

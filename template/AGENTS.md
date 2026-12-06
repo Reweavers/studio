@@ -18,7 +18,9 @@ Domain vocabulary, deployment steps, local conventions that differ from Effect U
 
 Run `pnpm check` before you finish; `scripts/check.sh` lists the gates it runs. Warnings fail. The Worker gate runs with no Cloudflare credentials, from the environment or `~/.alchemy`, so a resource that needs the real cloud (one marked `Alchemy.remote()`) fails it.
 
-The studio owns `scripts/check.sh` and the check configs, and changes them through upgrade and adoption PRs: make a failing check pass by changing the code.
+The studio owns `scripts/check.sh`, the check configs and the caller workflows, and changes them through upgrade and adoption PRs: a PR that changes one fails the checks job. Make a failing check pass by changing the code.
+
+A file on an exception list in `checks/exceptions/` is one a check isn't enforced on yet. A file you change must pass every check even if it is listed, and you take it off the list in the same PR. Never add a file to a list or add an exemption: only the human does. `checks/README.md` has the rules.
 
 ### Alchemy
 

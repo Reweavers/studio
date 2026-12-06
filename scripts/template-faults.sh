@@ -6,7 +6,9 @@
 # (which must pass), then makes deliberate faulty changes, at least one per
 # gate, and checks that `pnpm check` exits non-zero with that gate, and only
 # that gate, marked FAIL in its summary. A fault named `<gate>_<what>` is a
-# further fault for that gate.
+# further fault for that gate. A fault with an `expected_gates_<fault>` names
+# the gates it fails instead, and none means `pnpm check` must pass: those
+# prove a gate spares what an exception list or exemption excuses.
 #
 # Usage: scripts/template-faults.sh [fault ...]   (default: every fault)
 
@@ -16,7 +18,8 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/template-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-faults=(install format types lint lint_correctness effect unit worker worker_remote)
+faults=(install format types lint lint_correctness effect unit worker worker_remote
+  format_listed types_listed lint_listed lint_listed_other effect_listed unit_exempt)
 
 rsync -a --exclude node_modules --exclude .alchemy --exclude coverage \
   "$studio_root/template/" "$work/"
@@ -73,6 +76,27 @@ fault_worker_remote() {
   sed -i.bak "s/Cloudflare.KV.Namespace('Visits')$/&.pipe(Alchemy.remote())/" \
     alchemy.run.ts
 }
+# A per-file gate passes when every file it fails on is listed, and fails
+# when one isn't. Each lists the file its gate's fault breaks.
+list() { printf '%s\n' "$2" >>"checks/exceptions/$1.txt"; }
+fault_format_listed() { fault_format; list format src/main.ts; }
+fault_types_listed() { fault_types; list types alchemy.run.ts; }
+fault_lint_listed() { fault_lint; list lint src/worker.ts; }
+fault_lint_listed_other() { fault_lint; list lint src/main.ts; }
+fault_effect_listed() { fault_effect; list effect alchemy.run.ts; }
+fault_unit_exempt() {
+  # An exemption skips its gate.
+  fault_unit
+  mkdir -p checks/exemptions
+  printf 'This project has no unit tests.\n' >checks/exemptions/unit.md
+}
+expected_gates_format_listed=
+expected_gates_types_listed=
+expected_gates_lint_listed=
+expected_gates_effect_listed=
+expected_gates_unit_exempt=
+expected_text_unit_exempt='EXEMPT  unit'
+
 # Text the log must contain, for faults whose gate could fail for other reasons.
 # Alchemy names the resource that needs the cloud, with CI set or not.
 expected_text_worker_remote='These resources require Cloudflare credentials'
@@ -116,7 +140,10 @@ for fault in "${selected[@]}"; do
     continue
   fi
   text_var="expected_text_$fault"
-  expect_check "$fault" "${fault%%_*}" "${!text_var:-}" || result=1
+  gates_var="expected_gates_$fault"
+  expected="${fault%%_*}"
+  declare -p "$gates_var" &>/dev/null && expected="${!gates_var}"
+  expect_check "$fault" "$expected" "${!text_var:-}" || result=1
 done
 reset
 

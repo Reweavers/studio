@@ -529,6 +529,9 @@ if ! skip_if_done collab; then
   sees=no; issue=fail; pr=fail
   if app_token; then
     write_env STUDIO_APP_SLUG "$STUDIO_APP_SLUG"
+    # Who may add to an exception list: the checks job's ratchet verdict.
+    set_org_var STUDIO_HUMAN_LOGIN "$HUMAN_LOGIN"
+    set_org_var STUDIO_APP_LOGIN "$STUDIO_APP_SLUG[bot]"
     api "$APP_TOKEN" GET "/installation/repositories?per_page=100"
     jq -e --arg n "$TEST_REPO" '.repositories | any(.name == $n)' <<<"$API_BODY" >/dev/null 2>&1 && sees=yes
     api "$APP_TOKEN" POST "/repos/$ORG/$TEST_REPO/issues" '{"title":"Studio app check","body":"Opened by the studio app."}'

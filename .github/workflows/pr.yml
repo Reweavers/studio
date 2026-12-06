@@ -1,5 +1,6 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
-# and run the PR branch's checks workflow against the project template.
+# prove the ratchet verdict, and run the PR branch's checks workflow against
+# the project template.
 # Nothing deploys from here.
 
 name: pr
@@ -41,9 +42,23 @@ jobs:
       - run: scripts/standards-check.sh
       - run: scripts/standards-faults.sh
 
+  # The ratchet verdict that projects' checks jobs run from main: every rule
+  # case passes or fails as it should. Seconds long, so on every PR.
+  ratchet-verdict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/ratchet-faults.sh
+
   # The PR branch's copy, so a change to checks.yml is tested before projects
   # pick it up from main.
   checks:
     uses: ./.github/workflows/checks.yml
     with:
       working-directory: template
+      # Studio PRs change studio-owned template files by design, and the
+      # ratchet-verdict job above proves the rules.
+      ratchet-rules: false

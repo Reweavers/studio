@@ -5,6 +5,10 @@
 # ruleset requires that name, so renaming this job breaks every project's
 # merges until its ruleset follows.
 #
+# After `pnpm check`, the ratchet verdict (scripts/ratchet-verdict.sh, from
+# the studio repo's main, so a PR can't change what judges it) fails the job
+# if the PR changes a studio-owned file or breaks a ratchet rule.
+#
 # It receives no secrets and reads only the git host.
 
 name: checks
@@ -16,6 +20,10 @@ on:
         description: "The project's root inside the repo: `.` for a project, `template` for the studio repo."
         type: string
         default: .
+      ratchet-rules:
+        description: "Judge the PR's changes by the ratchet rules and the studio-owned files. The studio repo turns it off: its PRs change those files by design."
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -29,9 +37,11 @@ jobs:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
+      # The PR's merge commit and its first parent, the base it merges into.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -44,6 +54,8 @@ jobs:
 
       # Runs every gate, the frozen install first, and fails if any failed.
       - run: pnpm check
+        env:
+          CHECK_RESULTS_DIR: ${{ runner.temp }}/check-results
 
       # Coverage is reported, never gated: these run whether or not a gate failed.
       - name: Coverage to the job summary
@@ -72,3 +84,44 @@ jobs:
           name: coverage
           path: ${{ inputs.working-directory }}/coverage/
           if-no-files-found: warn
+
+      # The verdict from the studio repo, not the project's own copy of
+      # anything. Checked out after the gates, so they never see it.
+      - name: Check out the ratchet verdict
+        if: ${{ !cancelled() && inputs.ratchet-rules }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/studio
+          ref: main
+          path: .studio-verdict
+          persist-credentials: false
+          sparse-checkout: scripts/ratchet-verdict.sh
+          sparse-checkout-cone-mode: false
+
+      # Studio-owned files unchanged, and rules 1 to 4 on exception lists and
+      # exemptions. The human and the studio app are named by organisation
+      # variables; with either unset, nobody counts as that one.
+      - name: Ratchet rules and studio-owned files
+        if: ${{ !cancelled() && inputs.ratchet-rules }}
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          RESULTS: ${{ runner.temp }}/check-results
+        run: |
+          verdict="$RUNNER_TEMP/verdict.txt"
+          status=0
+          bash "$GITHUB_WORKSPACE/.studio-verdict/scripts/ratchet-verdict.sh" \
+            --base HEAD^1 --head HEAD --results "$RESULTS" \
+            --author "$AUTHOR" --branch "$BRANCH" --human "$HUMAN" --app "$APP" \
+            >"$verdict" 2>&1 || status=$?
+          cat "$verdict"
+          {
+            echo "### Ratchet rules and studio-owned files"
+            echo
+            echo '```'
+            cat "$verdict"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"

@@ -127,6 +127,8 @@ The **baseline checks** are studio-owned, one rule or setting each. A project ma
    3. A listed file that already passes fails the job as stale.
    4. Removing entries is always allowed. Adding a file to an exception list, or adding an **exemption** with its written reason, fails unless the PR's author is the human or the PR is an adoption PR (an upgrade PR counts as one). Even on those, no commit a model wrote adds one: see [Rework](#rework) and [Upgrade](#upgrade).
 
+   Exception lists and exemptions live in the project's `checks/` folder, and the studio-owned files are named in the studio repo's `scripts/ratchet-verdict.sh` ([ADR 0004](adr/0004-exception-lists-and-exemptions-are-files-under-checks.md)).
+
    It reads the git host only, and writes one status check and the coverage artifact.
 3. **What it triggers next.** On a pass, automated review, as a later job of the same run. It is one of the two required checks.
 4. **Where the human re-enters.** Fixing their own red PR. Only the human grants an exemption, and only the human or a model-free step adds to an exception list.
