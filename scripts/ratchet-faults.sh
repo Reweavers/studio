@@ -82,10 +82,10 @@ fresh_project() {
   for gate in format types lint effect; do
     : >"checks/exceptions/$gate.txt"
     : >"$results/failing/$gate"
-    printf '%s\tfile\n' "$gate" >>"$results/gates"
+    printf '%s\tfile\n' "$gate" >>"$results/checks"
   done
   for gate in install unit worker; do
-    printf '%s\tproject\n' "$gate" >>"$results/gates"
+    printf '%s\tproject\n' "$gate" >>"$results/checks"
   done
   author="$HUMAN"
   branch=feature

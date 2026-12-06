@@ -12,7 +12,7 @@
 # checks/README.md.
 #
 # With CHECK_RESULTS_DIR set, it also writes there what the checks job's
-# ratchet verdict reads: `gates`, one `<gate>\t<file|project>` line per gate,
+# ratchet verdict reads: `checks`, one `<gate>\t<file|project>` line per gate,
 # and `failing/<gate>`, the files each per-file gate that ran fails on.
 
 set -uo pipefail
@@ -51,7 +51,7 @@ results="${CHECK_RESULTS_DIR:-}"
 if [[ -n "$results" ]]; then
   rm -rf "$results"
   mkdir -p "$results/failing"
-  : >"$results/gates"
+  : >"$results/checks"
 fi
 
 summary=()
@@ -59,12 +59,12 @@ failed=0
 
 for gate in "${checks[@]}"; do
   name="${gate%%|*}"
-  rest="${gate#*|}"
-  parser="${rest%%|*}"
-  command="${rest#*|}"
+  parser_and_command="${gate#*|}"
+  parser="${parser_and_command%%|*}"
+  command="${parser_and_command#*|}"
   kind=project
   [[ -n "$parser" ]] && kind="file"
-  [[ -n "$results" ]] && printf '%s\t%s\n' "$name" "$kind" >>"$results/gates"
+  [[ -n "$results" ]] && printf '%s\t%s\n' "$name" "$kind" >>"$results/checks"
   echo
   if [[ -f "checks/exemptions/$name.md" ]]; then
     echo "── $name: exempt, see checks/exemptions/$name.md"
@@ -76,13 +76,20 @@ for gate in "${checks[@]}"; do
   bash -c "$command" | tee "$output" || status=$?
 
   if [[ -z "$parser" ]]; then
-    ((status == 0)) && summary+=("PASS  $name") || { summary+=("FAIL  $name"); failed=1; }
+    if ((status == 0)); then
+      summary+=("PASS  $name")
+    else
+      summary+=("FAIL  $name")
+      failed=1
+    fi
     continue
   fi
 
   failing="$("files_$parser" <"$output" | sort -u)"
-  [[ -n "$results" ]] && printf '%s' "${failing:+$failing$'\n'}" >"$results/failing/$name"
-  unlisted="$(comm -23 <(printf '%s' "${failing:+$failing$'\n'}") <(listed "$name"))"
+  # One path per line, each ending in a newline, and nothing when none fail.
+  failing_lines="${failing:+$failing$'\n'}"
+  [[ -n "$results" ]] && printf '%s' "$failing_lines" >"$results/failing/$name"
+  unlisted="$(comm -23 <(printf '%s' "$failing_lines") <(listed "$name"))"
   if ((status == 0)); then
     summary+=("PASS  $name")
   elif [[ -z "$failing" ]]; then
