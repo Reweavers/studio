@@ -116,12 +116,12 @@ The **baseline checks** are studio-owned, one rule or setting each. A project ma
    - a frozen install of the exact-pinned set (`pnpm install --frozen-lockfile`);
    - format (`oxfmt --check`);
    - plain `tsc --noEmit` on TypeScript 7 over `src/`, `test/` and `alchemy.run.ts`;
-   - Oxlint with the scaffold's own rules plus its correctness category, and no framework plugin (Effect UI has none), over every TypeScript file; every rule the two Oxlint configs turn off is in [ADR 0003](adr/0003-template-lint-rules-turned-off.md);
+   - Oxlint with the scaffold's own rules plus Oxlint's correctness category, and no framework plugin (Effect UI has none), over every TypeScript file; every rule the two Oxlint configs turn off is in [ADR 0003](adr/0003-oxlint-correctness-on-rules-off-by-name.md);
    - Effect diagnostics, through the Oxlint route only;
    - unit tests (`vitest run`), with V8 coverage written to the job summary and uploaded as an artifact, reported and never gated;
    - the Worker test on local workerd with `ALCHEMY_DEV=1`, needing no credentials.
 
-   Warnings fail the job. Strictness starts at the scaffold's own settings, and stricter settings arrive later as new checks. The job also verifies the studio-owned files are unchanged and enforces the ratchet rules:
+   Warnings fail the job. Strictness starts at the scaffold's own settings, with Oxlint's correctness category turned back on (ADR 0003), and stricter settings arrive later as new checks. The job also verifies the studio-owned files are unchanged and enforces the ratchet rules:
    1. A new or changed file must pass every check. A rename counts as a change.
    2. A PR that changes a file on an **exception list** must make it pass and remove it from the list.
    3. A listed file that already passes fails the job as stale.
