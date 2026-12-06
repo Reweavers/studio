@@ -11,7 +11,7 @@
 #   --base, --head  the PR's base and head commits. In the checks job these are
 #                   the merge commit's first parent and the merge commit.
 #   --results       what `pnpm check` wrote for the head, with
-#                   CHECK_RESULTS_DIR set: `gates`, one `<check>\t<file|project>`
+#                   CHECK_RESULTS_DIR set: `checks`, one `<check>\t<file|project>`
 #                   line per baseline check, and `failing/<check>`, the files
 #                   each per-file check that ran fails, one per line.
 #   --author        the PR's author, and --branch its head branch.
@@ -51,6 +51,7 @@ die() {
 
 base='' head='' results='' author='' branch='' human='' app=''
 while (($# > 0)); do
+  (($# >= 2)) || die "$1 needs a value"
   case "$1" in
     --base) base="$2" ;;
     --head) head="$2" ;;
@@ -61,10 +62,12 @@ while (($# > 0)); do
     --app) app="$2" ;;
     *) die "unknown argument: $1" ;;
   esac
-  shift 2 || die "$1 needs a value"
+  shift 2
 done
 [[ -n "$base" && -n "$head" ]] || die "--base and --head are required"
 [[ -n "$author" ]] || die "--author is required: is this a pull_request run?"
+# Every path here is from the repo's root, which must be the project's.
+[[ -z "$(git rev-parse --show-prefix)" ]] || die "run it from the repo's root"
 
 broken=0
 fail() {
@@ -75,17 +78,20 @@ fail() {
 # ── Who opened the PR ──────────────────────────────────────────────────────
 
 # An adoption or upgrade PR: opened by the studio app on its branch.
-is_studio_pr() {
+is_adoption_or_upgrade_pr() {
   [[ -n "$app" && "$author" == "$app" ]] &&
     [[ "$branch" == studio/adopt-* || "$branch" == studio/upgrade ]]
 }
 
 # ── Studio-owned files ─────────────────────────────────────────────────────
 
-# Every path the PR touches: both sides of a rename, deletions included.
-touched="$(git diff --name-status -M "$base" "$head" | cut -f2- | tr '\t' '\n' | sort -u)"
+# What the PR changes: a status, then one path, or two for a rename or copy.
+diff="$(git diff --name-status -M "$base" "$head")"
 
-if ! is_studio_pr; then
+# Every path the PR touches: both sides of a rename, deletions included.
+touched="$(cut -f2- <<<"$diff" | tr '\t' '\n' | sort -u)"
+
+if ! is_adoption_or_upgrade_pr; then
   for path in "${STUDIO_OWNED[@]}"; do
     if grep -qxF "$path" <<<"$touched"; then
       fail "$path: studio-owned, so only an upgrade or adoption PR from the studio app changes it. Change it in the studio repo's template/."
@@ -95,21 +101,21 @@ fi
 
 # ── The ratchet rules ──────────────────────────────────────────────────────
 
-[[ -f "$results/gates" ]] || die "no $results/gates: run pnpm check with CHECK_RESULTS_DIR=$results first"
+[[ -f "$results/checks" ]] || die "no $results/checks: run pnpm check with CHECK_RESULTS_DIR=$results first"
 
 # The files the PR adds or changes, as the head names them: a rename is a
 # change to its new path.
-changed="$(git diff --name-status -M "$base" "$head" | awk -F'\t' '$1 !~ /^D/ { print $NF }' | sort -u)"
+changed="$(awk -F'\t' '$1 !~ /^D/ { print $NF }' <<<"$diff" | sort -u)"
 
 # The files the PR changes, as the base names them: a rename is a change to
 # its old path.
-changed_from="$(git diff --name-status -M "$base" "$head" | awk -F'\t' '$1 ~ /^[MTR]/ { print $2 }' | sort -u)"
+changed_from="$(awk -F'\t' '$1 ~ /^[MTR]/ { print $2 }' <<<"$diff" | sort -u)"
 
-# list REV CHECK: CHECK's exception list at REV, one path per line.
-list() { { git show "$1:checks/exceptions/$2.txt" 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | sort -u; }
+# list_at REV CHECK: CHECK's exception list at REV, one path per line.
+list_at() { { git show "$1:checks/exceptions/$2.txt" 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | sort -u; }
 
 # per_file_checks: the checks that judge files one by one.
-per_file_checks() { awk -F'\t' '$2 == "file" { print $1 }' "$results/gates"; }
+per_file_checks() { awk -F'\t' '$2 == "file" { print $1 }' "$results/checks"; }
 
 # exempt REV CHECK: the project is exempt from CHECK at REV.
 exempt() { git cat-file -e "$1:checks/exemptions/$2.md" 2>/dev/null; }
@@ -132,13 +138,13 @@ for check in $(per_file_checks); do
 
   # Rule 2: a PR that changes a listed file must make it pass and remove it
   # from the list.
-  head_list="$(list "$head" "$check")"
+  head_list="$(list_at "$head" "$check")"
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     if grep -qxF "$path" <<<"$changed_from" && grep -qxF "$path" <<<"$head_list"; then
       fail "$path: changed, so take it off $check's exception list"
     fi
-  done < <(list "$base" "$check")
+  done < <(list_at "$base" "$check")
 
   # Rule 3: a listed file that already passes is a stale listing. A file rule
   # 2 has just named is left to it.
@@ -157,11 +163,11 @@ files_in() {
 
 # Rule 4: removing entries is always allowed. Adding one, to an exception
 # list or as an exemption, needs the human, or an adoption or upgrade PR.
-may_add() { [[ -n "$human" && "$author" == "$human" ]] || is_studio_pr; }
+may_add() { [[ -n "$human" && "$author" == "$human" ]] || is_adoption_or_upgrade_pr; }
 who="the human, or the studio app on an adoption or upgrade branch"
 
 # all_checks: every baseline check, per-file or whole-project.
-all_checks() { cut -f1 "$results/gates"; }
+all_checks() { cut -f1 "$results/checks"; }
 
 for check in $(files_in "$head" checks/exceptions '\.txt'); do
   if ! per_file_checks | grep -qxF "$check"; then
@@ -170,7 +176,7 @@ for check in $(files_in "$head" checks/exceptions '\.txt'); do
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     may_add || fail "$path: added to $check's exception list, which only $who may do"
-  done < <(comm -13 <(list "$base" "$check") <(list "$head" "$check"))
+  done < <(comm -13 <(list_at "$base" "$check") <(list_at "$head" "$check"))
 done
 
 for check in $(files_in "$head" checks/exemptions '\.md'); do
@@ -181,7 +187,7 @@ for check in $(files_in "$head" checks/exemptions '\.md'); do
   if ! exempt "$base" "$check"; then
     may_add || fail "$file: an exemption from $check added, which only $who may do"
   fi
-  if ! git show "$head:$file" | grep -q '[^[:space:]]'; then
+  if [[ ! "$(git show "$head:$file")" =~ [^[:space:]] ]]; then
     fail "$file: an exemption needs its written reason as the file's content"
   fi
 done

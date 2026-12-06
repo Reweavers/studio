@@ -19,7 +19,7 @@ Decided by the agent building #4 on 2026-12-06; the human may overrule it.
 - **An exception list for every baseline check, the whole-project ones included.** It reads the ticket's "each baseline check has one exception list" most literally, but a list for the unit tests would have nothing it could hold.
 - **Exemptions as a field in a config file.** A Markdown file per exemption makes the written reason the whole file, so a reason can't be left out by accident, and the folder's listing is the list of exemptions.
 - **Lists inside `.github/`, beside the stamp.** `.github/` holds studio-owned files; mixing the project's own files in would blur which is which.
-- **The verdict in the project, as a template script.** Simpler wiring, but a PR could change what judges it. The checks job checks the verdict out of the studio repo's `main` instead.
+- **The verdict in the project, as a template script.** Simpler wiring, but a PR could change what judges it. The checks job checks the verdict out of the studio repo's `main` instead, and runs `scripts/check.sh` itself rather than `pnpm check`, because `package.json`'s `check` entry is the project's to change.
 
 ## Consequences
 

@@ -53,7 +53,9 @@ jobs:
           package-manager-cache: false
 
       # Runs every gate, the frozen install first, and fails if any failed.
-      - run: pnpm check
+      # It is `pnpm check`, called as the script itself: package.json is the
+      # project's, so its "check" entry could point anywhere.
+      - run: bash scripts/check.sh
         env:
           CHECK_RESULTS_DIR: ${{ runner.temp }}/check-results
 
