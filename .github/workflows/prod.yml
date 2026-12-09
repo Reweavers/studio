@@ -4,15 +4,22 @@
 # It deploys stage `prod` to the production account, then smoke-checks it:
 # one read-only GET of the production URL, which must answer HTTP 200.
 #
-# The caller passes no secrets. The job runs in the repo's `production`
-# environment, which only main may deploy to, and takes from it the project's
-# production token, CLOUDFLARE_API_TOKEN, and the production account's ID,
-# the variable CLOUDFLARE_ACCOUNT_ID: the setup script stores both there.
+# The job runs in the repo's `production` environment, which only main may
+# deploy to, and takes from it the project's production token,
+# CLOUDFLARE_API_TOKEN, and the production account's ID, the variable
+# CLOUDFLARE_ACCOUNT_ID: the setup script stores both there. The caller must
+# still pass the token by name: GitHub gives a reusable workflow an
+# environment secret only when its caller passes it, and an empty string
+# otherwise, with no error.
 
 name: prod
 
 on:
   workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        description: "The project's production token, from its `production` environment: the caller passes `secrets.CLOUDFLARE_API_TOKEN` by name."
+        required: true
 
 permissions:
   contents: read
