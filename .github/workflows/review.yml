@@ -61,11 +61,13 @@ jobs:
       pull-requests: read
       issues: read
     steps:
-      # The PR's merge commit and its first parent, the base it merges into.
+      # The PR's head commit, which the report's line links point at, with
+      # the history back to where it left its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
       # The task definition, the standards and the diff script, at this
       # workflow's own commit.
@@ -89,9 +91,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           mkdir -p .review
-          bash .studio/scripts/review-diff.sh HEAD^1 HEAD >.review/diff.txt
+          base="$(git merge-base "origin/$BASE_REF" HEAD)"
+          bash .studio/scripts/review-diff.sh "$base" HEAD >.review/diff.txt
           # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           query='query($owner: String!, $name: String!, $number: Int!) {
             repository(owner: $owner, name: $name) {
@@ -113,8 +117,9 @@ jobs:
           echo "Review reads $(grep -c '^diff --git' .review/diff.txt || true) changed files, and:"
           sed -n '/^Left out/,/^$/p' .review/diff.txt
 
-      # The pin and the prompt from the task definition: the model and effort
-      # in its front matter, the instructions after it.
+      # The pin and the instructions from the task definition: the model and
+      # effort in its front matter, the instructions after it. claude_args is
+      # split as shell words, so the schema, in single quotes, holds none.
       - name: Task definition
         id: task
         run: |
@@ -127,6 +132,10 @@ jobs:
             exit 1
           fi
           schema="$(jq -c . .studio/tasks/review/findings.schema.json)"
+          if [[ "$schema" == *"'"* ]]; then
+            echo "::error::tasks/review/findings.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            exit 1
+          fi
           delimiter="EOF-$(openssl rand -hex 16)"
           {
             echo "args=--model $model --effort $effort --tools Read,Glob,Grep --allowedTools Read,Glob,Grep --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"

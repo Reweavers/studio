@@ -29,7 +29,8 @@ cases=(
   allow_mention_defused allow_marker_defused allow_path_outside_repo
   refuse_not_json refuse_bad_severity refuse_missing_why refuse_bad_line
   diff_code_kept diff_lockfiles_dropped diff_generated_dropped diff_pin_bump_dropped
-  diff_new_dependency_kept diff_script_change_kept diff_node_version_dropped
+  diff_new_dependency_kept diff_dependency_moved_kept diff_script_change_kept
+  diff_node_version_dropped
 )
 
 STANDARDS_URL='https://github.com/Reweavers/studio/blob/abc123/standards'
@@ -179,6 +180,16 @@ case_diff_pin_bump_dropped() {
 case_diff_new_dependency_kept() {
   project; base
   package_json '{"effect": "4.2.0", "left-pad": "1.3.0"}'
+  kept=package.json dropped=""
+}
+# A dependency moved to devDependencies changes what ships: not a pin bump.
+case_diff_dependency_moved_kept() {
+  project
+  jq '.dependencies["left-pad"] = "1.3.0" | .devDependencies = {vitest: "4.0.0"}' package.json >package.json.new
+  mv package.json.new package.json
+  base
+  jq 'del(.dependencies["left-pad"]) | .devDependencies["left-pad"] = "1.3.0"' package.json >package.json.new
+  mv package.json.new package.json
   kept=package.json dropped=""
 }
 case_diff_script_change_kept() {
