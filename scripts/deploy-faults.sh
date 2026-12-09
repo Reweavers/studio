@@ -18,7 +18,9 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 workflows="$studio_root/.github/workflows"
 work="$(mktemp -d "${TMPDIR:-/tmp}/deploy-faults.XXXXXX")"
 server_pid=""
-trap '[[ -n "$server_pid" ]] && { kill "$server_pid"; wait "$server_pid"; } 2>/dev/null; rm -rf "$work"' EXIT
+# The server dies of the kill, so its wait fails: `|| true` keeps set -e
+# from making that the script's exit status.
+trap 'if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 
 cases=(
   allow_prod_output prod_output_without_version prod_output_without_url
