@@ -11,7 +11,8 @@ import packageJson from './package.json' with { type: 'json' }
 
 // NOTE: The stage that holds users' data. A stateful resource is retained there
 // only, so a mistaken destroy of `prod` leaves its data in the account, while
-// a preview stage is torn down whole.
+// a preview stage is torn down whole. The studio's prod.yml deploys this stage:
+// rename one and the other must follow.
 const PRODUCTION_STAGE = 'prod'
 
 const retainInProduction = RemovalPolicy.retain(

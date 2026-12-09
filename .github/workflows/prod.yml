@@ -26,6 +26,8 @@ jobs:
       name: production
       url: ${{ steps.url.outputs.url }}
     env:
+      # PRODUCTION_STAGE in the template's alchemy.run.ts, which retains data
+      # in this stage only: rename one and the other must follow.
       STAGE: prod
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
