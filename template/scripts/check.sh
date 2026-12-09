@@ -19,8 +19,9 @@ set -uo pipefail
 
 cd "$(dirname "$0")/.."
 
-# The Worker gate gets an empty Alchemy home, so a saved login in ~/.alchemy
-# can't be used: any resource that needs the real cloud fails the gate.
+# The Worker gate names every test it runs, so its log shows each one passed.
+# It gets an empty Alchemy home, so a saved login in ~/.alchemy can't be used:
+# any resource that needs the real cloud fails the gate.
 alchemy_home="$(mktemp -d)"
 output="$(mktemp)"
 trap 'rm -rf "$alchemy_home" "$output"' EXIT
@@ -35,7 +36,7 @@ checks=(
   "lint|unix|pnpm exec oxlint --deny-warnings --format unix ."
   "effect|unix|pnpm exec effect-tsgo patch --no-typescript --oxlint >&2 && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings --format unix ."
   "unit||pnpm exec vitest run --coverage"
-  "worker||env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts"
+  "worker||env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose"
 )
 
 # The files a per-file gate's output names, one per line, from the project
