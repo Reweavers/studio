@@ -1,8 +1,12 @@
 # The production deploy, reusable. Every project's `main.yml` calls it at
 # `@main` on each push to main, which only the human's merge makes.
 #
-# It deploys stage `prod` to the production account, then smoke-checks it:
-# one read-only GET of the production URL, which must answer HTTP 200.
+# It deploys stage `prod` to the production account, then smoke-checks it,
+# read-only: it waits until the production URL's `/api/version` answers the
+# version this deploy uploaded, the stack's `versionId` output, then requires
+# HTTP 200 from the URL itself. Right after a deploy the version before can
+# still answer, so a check that didn't wait could pass on it. Every project
+# provides both halves: the template's alchemy.run.ts says how.
 #
 # The job runs in the repo's `production` environment, which only main may
 # deploy to, and takes from it the project's production token,
@@ -55,37 +59,49 @@ jobs:
       - name: Deploy
         run: env -u ALCHEMY_DEV pnpm exec alchemy deploy --stage "$STAGE" --yes
 
-      # The URL the deploy wrote to the state store. The stack is named after
-      # the project, in package.json.
+      # The URL and version the deploy wrote to the state store. The stack is
+      # named after the project, in package.json.
       - name: Production URL
         id: url
         run: |
           stack="$(jq -r .name package.json)"
           output="$(env -u ALCHEMY_DEV pnpm exec alchemy state read "$stack/$STAGE/output" 2>&1)" || true
           url="$(sed -n 's/^ *"url": *"\(https:[^"]*\)".*/\1/p' <<<"$output" | head -n 1)"
-          if [[ -z "$url" ]]; then
-            echo "::error::No url in $stack/$STAGE's output:"
+          version="$(sed -n 's/^ *"versionId": *"\([^"]*\)".*/\1/p' <<<"$output" | head -n 1)"
+          if [[ -z "$url" || -z "$version" ]]; then
+            echo "::error::$stack/$STAGE's output needs a url and a versionId (see the template's alchemy.run.ts):"
             echo "$output"
             exit 1
           fi
           echo "url=$url" >>"$GITHUB_OUTPUT"
-          echo "Production: $url" >>"$GITHUB_STEP_SUMMARY"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Production: $url, version $version" >>"$GITHUB_STEP_SUMMARY"
 
-      # Read-only, and the last step. Retries cover a first deploy's
-      # workers.dev name still propagating; a broken URL fails every try.
+      # Read-only, and the last step. It asks every 5 seconds, for up to 5
+      # minutes, until the new version answers: a first deploy's workers.dev
+      # name can 404 for a while, and the version before can still answer.
+      # A broken version never answers its id, and fails.
       - name: Smoke check
         env:
           URL: ${{ steps.url.outputs.url }}
+          VERSION: ${{ steps.url.outputs.version }}
         run: |
-          status=""
-          for attempt in 1 2 3 4 5 6; do
-            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$URL" || true)"
-            [[ "$status" == 200 ]] && break
-            echo "Attempt $attempt: HTTP ${status:-none} from $URL"
-            sleep 10
+          for attempt in $(seq 1 60); do
+            body="$(mktemp)"
+            status="$(curl -sS -o "$body" -w '%{http_code}' --max-time 30 "$URL/api/version" || true)"
+            id="$(jq -r '.id // empty' "$body" 2>/dev/null || true)"
+            rm -f "$body"
+            [[ "$status" == 200 && "$id" == "$VERSION" ]] && break
+            echo "Attempt $attempt: HTTP ${status:-none}, version ${id:-none} from $URL/api/version"
+            sleep 5
           done
-          if [[ "$status" != 200 ]]; then
-            echo "::error::$URL answered HTTP ${status:-none}, not 200."
+          if [[ "$status" != 200 || "$id" != "$VERSION" ]]; then
+            echo "::error::$URL/api/version answered HTTP ${status:-none}, version ${id:-none}: never version $VERSION."
             exit 1
           fi
-          echo "Smoke check: $URL answered HTTP 200." | tee -a "$GITHUB_STEP_SUMMARY"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$URL" || true)"
+          if [[ "$status" != 200 ]]; then
+            echo "::error::$URL answers version $VERSION, but HTTP ${status:-none}, not 200."
+            exit 1
+          fi
+          echo "Smoke check: $URL answers version $VERSION, and HTTP 200." | tee -a "$GITHUB_STEP_SUMMARY"

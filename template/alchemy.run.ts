@@ -21,9 +21,16 @@ const retainInProduction = RemovalPolicy.retain(
 
 export const Visits = Cloudflare.KV.Namespace('Visits').pipe(retainInProduction)
 
+// NOTE: The studio's prod.yml needs two things from every project: the stack's
+// `versionId` output, the version this deploy uploaded, and `/api/version`,
+// which answers the id of the version serving the request. It waits until the
+// two match, so its smoke check never passes on the version before.
 export const Website = Cloudflare.Website.EffectUI('Website', {
   main: 'src/worker.ts',
-  env: { VISITS: Visits },
+  env: {
+    VISITS: Visits,
+    CF_VERSION_METADATA: Cloudflare.Workers.VersionMetadata(),
+  },
   assets: { runWorkerFirst: ['/api/*'] },
 })
 
@@ -50,6 +57,6 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const website = yield* Website
 
-    return { url: website.url }
+    return { url: website.url, versionId: website.versionId }
   }),
 )

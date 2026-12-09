@@ -151,7 +151,7 @@ Both are plain CI with no model.
 **`prod`**
 
 1. **Trigger.** Every push to `main`, which only the human's merge makes, through `main.yml`.
-2. **What it does.** Deploys stage `prod` to the production account, in the repo's `production` environment with that project's production token. Its last step is a read-only smoke check that fetches the production URL and expects HTTP 200. Stateful resources are marked `RemovalPolicy.retain()` in `prod` only, so a mistaken destroy cannot delete user data.
+2. **What it does.** Deploys stage `prod` to the production account, in the repo's `production` environment with that project's production token. Its last step is a read-only smoke check. It waits until the production URL's `/api/version` answers the version this deploy uploaded, then expects HTTP 200 from the URL itself: right after a deploy the version before can still answer, and a check that didn't wait passed on it in the scratch project. Every project provides the stack's `versionId` output and `/api/version`, as the template does. Stateful resources are marked `RemovalPolicy.retain()` in `prod` only, so a mistaken destroy cannot delete user data.
 3. **What it triggers next.** Nothing.
 4. **Where the human re-enters.** GitHub emails a failure. The human re-runs the job, merges a fix PR or merges a revert PR. Production is never deployed from the laptop, so production always equals `main`.
 5. **What stops duplicate work.** One concurrency group per repo with no cancelling. GitHub keeps only the newest waiting run, which contains every earlier merge.
