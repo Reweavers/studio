@@ -1,6 +1,7 @@
 import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
@@ -59,14 +60,22 @@ test(
   }),
 )
 
+// NOTE: A Worker just created on workers.dev answers its own routes before it
+// serves its static assets: `/` can answer 404 for some seconds. So the page is
+// asked for again, every 2 seconds for up to 30, until it answers 200.
+const getApp = (url: string) =>
+  HttpClient.get(url).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.retry({ schedule: Schedule.spaced('2 seconds'), times: 15 }),
+  )
+
 test(
   'serves the app',
   Effect.gen(function* () {
     const url = yield* appUrl
 
-    const response = yield* HttpClient.get(url)
+    const response = yield* getApp(url)
 
-    expect(response.status).toBe(200)
     expect(yield* response.text).toContain('<div id="root">')
   }),
 )
