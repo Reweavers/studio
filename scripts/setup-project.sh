@@ -224,9 +224,11 @@ Make $repo's production token by hand, in the production account:
   Account API tokens → Create Token → Custom token, named '${repo#*/}-production'.
   Give it only what the app uses, each on this account. The template's app uses
   Workers Scripts: Edit, Workers KV Storage: Edit, Account Settings: Read, and
-  Secrets Store: Edit, where the Alchemy state store keeps its keys. Add D1:
-  Edit when the app uses D1. A Durable Object needs nothing beyond Workers
-  Scripts. If a deploy fails for want of a permission, add it and note which.
+  Secrets Store: Edit, where the Alchemy state store keeps its keys. Edit
+  includes Read, so add no Read beside it. If the app has a D1 database (D1 is
+  Cloudflare's SQL database), also add D1: Edit. A Durable Object needs nothing
+  beyond Workers Scripts. If a deploy fails for want of a permission, add it
+  and note which.
 TEXT
   read -r -s -p "Paste the token (hidden), then press Enter: " token
   echo
