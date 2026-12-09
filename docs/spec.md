@@ -146,7 +146,7 @@ Both are plain CI with no model.
 2. **What it does.** Deploys stage `pr-<n>` to the preview account with the organisation's preview token, then runs the Worker test file against it (`ALCHEMY_DEV` unset). The **preview** is public on `workers.dev` and holds only test data. `destroy` tears the stage down whole. There is no `alchemy plan`, no scheduled sweep and no cap on open previews.
 3. **What it triggers next.** Nothing. It is the second required check. Review does not wait for it.
 4. **Where the human re-enters.** Re-running the check after a Cloudflare outage or an Alchemy bug, which block merging until then. Cleaning up after a failed destroy, which GitHub emails. When a preview fails on a Free limit: pausing the studio, closing PRs, or moving previews to Paid if it happens more than once.
-5. **What stops duplicate work.** The per-PR concurrency group. `destroy` has its own group.
+5. **What stops duplicate work.** The per-PR concurrency group, which `destroy` shares. A close cancels nothing, so `destroy` waits for a running preview and the stage never outlives it. The preview job times out after 20 minutes, so a hung deploy can't hold a destroy for long.
 
 **`prod`**
 
@@ -386,7 +386,7 @@ Each step is built, shown to stop a deliberate fault, and left on.
 
 1. **By hand.** The organisation, the studio app, both Cloudflare accounts and the secrets. The "Collaborators only" check runs first, on an empty repo that is deleted straight after.
 2. **Baseline checks.** The template and setup script create the repo `scratch`, then one faulty PR per gate.
-3. **Preview, destroy on close, and `prod` with its smoke check.** The scratch project gets its own `production` environment, token and one production deploy.
+3. **Preview, destroy on close, and `prod` with its smoke check.** The scratch project gets its own `production` environment, token and one production deploy. Its faults include a PR closed while its preview is deploying, which must leave no stage.
 4. **Automated review**, after the standards seed PR. A PR that breaks a seeded standard must fail `automated review`. This is the first run that spends model usage.
 5. **Loose-ends task**, with its daily clock: the first clock switched on, before any task that can leave a loose end. The model-change notice's weekly clock is switched on straight after, so a failed notice run has somewhere to show.
 6. **Implementer and rework.** One ticket through, and one agent PR through a rework round.
