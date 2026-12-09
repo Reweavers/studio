@@ -1,0 +1,25 @@
+# Studio-owned: written by the studio, updated by its upgrade PRs. Change it
+# in the studio repo's `template/`, never here.
+#
+# Callers hold only triggers, concurrency, permissions and named secrets.
+
+name: main
+
+on:
+  push:
+    branches: [main]
+
+# One group per repo, never cancelled: a deploy always finishes, and GitHub
+# keeps only the newest waiting run, which holds every earlier merge.
+concurrency:
+  group: ${{ github.repository }}-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # No secrets passed: the deploy job runs in the `production` environment
+  # and takes the production token from there.
+  prod:
+    uses: Reweavers/studio/.github/workflows/prod.yml@main

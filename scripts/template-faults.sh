@@ -73,7 +73,7 @@ fault_worker() {
 fault_worker_remote() {
   # The KV namespace uses the real cloud even in dev, which needs credentials
   # the Worker gate must not have, even with a login saved in ~/.alchemy.
-  sed -i.bak "s/Cloudflare.KV.Namespace('Visits')$/&.pipe(Alchemy.remote())/" \
+  perl -0pi -e 's/\.pipe\(retainInProduction\)/.pipe(\n  Alchemy.remote(),\n  retainInProduction,\n)/' \
     alchemy.run.ts
 }
 # A per-file gate passes when every file it fails on is listed, and fails

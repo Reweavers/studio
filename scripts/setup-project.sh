@@ -10,11 +10,13 @@
 #                                               projects (default: every project)
 #
 # Re-running it on an existing project re-applies every setting and pushes
-# nothing. A project is a repo in the organisation whose default branch holds
-# the stamp file. ORG overrides the organisation (default: the studio repo's).
+# nothing. It pauses for the project's production Cloudflare token, made by
+# hand, and on a re-run asks before replacing a stored one. A project is a repo
+# in the organisation whose default branch holds the stamp file. ORG overrides
+# the organisation (default: the studio repo's).
 #
 # Needs gh logged in as an organisation owner with the repo, workflow and
-# admin:org scopes, plus git and jq.
+# admin:org scopes, plus git, jq and curl.
 
 # `test && ok || bad` reads fine here: ok never fails.
 # shellcheck disable=SC2015
@@ -27,10 +29,11 @@ cd "$studio_root"
 studio_slug="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 ORG="${ORG:-${studio_slug%%/*}}"
 
-# The required check, `<caller job> / <studio job>`: the `checks` job of
-# template/.github/workflows/pr.yml, and the `pnpm check` job of
-# .github/workflows/checks.yml. Rename either and this must follow.
-REQUIRED_CHECK='checks / pnpm check'
+# The required checks, `<caller job> / <studio job>`: the `checks` and
+# `preview` jobs of template/.github/workflows/pr.yml, and the `pnpm check`
+# job of .github/workflows/checks.yml and `deploy and test` job of
+# .github/workflows/preview.yml. Rename any and this must follow.
+REQUIRED_CHECKS=('checks / pnpm check' 'preview / deploy and test')
 GITHUB_ACTIONS_APP_ID=15368 # the check must come from GitHub Actions
 RULESET='main-requires-checks'
 STAMP='.github/studio-stamp.json'
@@ -47,6 +50,9 @@ studio_main() {
   git fetch -q origin main
   git rev-parse origin/main
 }
+
+# The required checks as a JSON array of strings.
+required_checks_json() { printf '%s\n' "${REQUIRED_CHECKS[@]}" | jq -R . | jq -sc .; }
 
 # labels_json COMMIT: the template's label list at that studio commit.
 labels_json() { git show "$1:template/.github/labels.json"; }
@@ -73,6 +79,10 @@ create_repo() {
   work="$(mktemp -d)"
   trap 'rm -rf "${work:-}"' EXIT
   git archive "$commit" template | tar -x -C "$work" --strip-components=1
+  # The Alchemy stack takes the project's name from here: it keys the stack's
+  # state in an account's store, which every project deploying there shares.
+  jq --arg name "${repo#*/}" '.name = $name' "$work/package.json" >"$work/package.json.new"
+  mv "$work/package.json.new" "$work/package.json"
   jq -n --arg studio "$studio_slug" --arg commit "$commit" \
     '{studio: $studio, commit: $commit}' >"$work/$STAMP"
   (
@@ -101,7 +111,7 @@ apply_settings() {
 
 apply_ruleset() {
   local repo="$1" body id
-  body="$(jq -n --arg name "$RULESET" --arg check "$REQUIRED_CHECK" \
+  body="$(jq -n --arg name "$RULESET" --argjson checks "$(required_checks_json)" \
     --argjson app "$GITHUB_ACTIONS_APP_ID" '{
       name: $name, target: "branch", enforcement: "active",
       conditions: {ref_name: {include: ["~DEFAULT_BRANCH"], exclude: []}},
@@ -116,7 +126,7 @@ apply_ruleset() {
         {type: "required_status_checks", parameters: {
           strict_required_status_checks_policy: false,
           do_not_enforce_on_create: false,
-          required_status_checks: [{context: $check, integration_id: $app}]}}
+          required_status_checks: [$checks[] | {context: ., integration_id: $app}]}}
       ]}')"
   id="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$RULESET\") | .id")"
   if [[ -n "$id" ]]; then
@@ -124,7 +134,7 @@ apply_ruleset() {
   else
     gh api -X POST "repos/$repo/rulesets" --input - <<<"$body" >/dev/null
   fi
-  echo "Ruleset $RULESET: PRs only, '$REQUIRED_CHECK' required, no bypass."
+  echo "Ruleset $RULESET: PRs only, $(required_checks_json) required, no bypass."
 }
 
 apply_environments() {
@@ -145,6 +155,57 @@ JSON
       -f name=main -f type=branch >/dev/null
   fi
   echo "Environments: preview; production, deployable from main only."
+}
+
+# The production token: made by hand in the production account's dashboard,
+# trimmed to what the app uses, and stored in the repo's `production`
+# environment as CLOUDFLARE_API_TOKEN, beside the account's ID as the variable
+# CLOUDFLARE_ACCOUNT_ID. main.yml's deploy job takes both from there. The
+# scratch project has its own, like every project.
+apply_production_token() {
+  local repo="$1" account="" token verify reply
+  if gh secret list -R "$repo" --env production --json name --jq '.[].name' |
+    grep -x CLOUDFLARE_API_TOKEN >/dev/null; then
+    if [[ ! -t 0 ]]; then
+      echo "Production token: stored already, kept."
+      return
+    fi
+    read -r -p "A production token is stored already. Replace it? [y/N] " reply
+    if [[ ! "$reply" =~ ^[Yy] ]]; then
+      echo "Production token: kept."
+      return
+    fi
+  elif [[ ! -t 0 ]]; then
+    echo "Production token: none stored, and no terminal to ask for one. Re-run from a terminal."
+    return
+  fi
+
+  account="$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)"
+  until [[ "$account" =~ ^[0-9a-f]{32}$ ]]; do
+    read -r -p "The production account's ID (32 hex characters; in its dashboard, Cmd/Ctrl+K, 'Copy account ID'): " account
+  done
+
+  cat <<TEXT
+
+Make $repo's production token by hand, in the production account:
+  https://dash.cloudflare.com/$account/api-tokens
+  Account API tokens → Create Token → Custom token, named '${repo#*/}-production'.
+  Give it only what the app uses, each on this account. The template's app uses
+  Workers Scripts: Edit, Workers KV Storage: Edit, Account Settings: Read, and
+  Secrets Store: Read for the Alchemy state store. Add D1: Edit when the app
+  uses D1. A Durable Object needs nothing beyond Workers Scripts.
+TEXT
+  read -r -s -p "Paste the token (hidden), then press Enter: " token
+  echo
+  [[ -n "$token" ]] || die "no token given"
+  verify="$(curl -sS -H "Authorization: Bearer $token" \
+    "https://api.cloudflare.com/client/v4/accounts/$account/tokens/verify" |
+    jq -r '.result.status // "unknown"' 2>/dev/null || echo unknown)"
+  [[ "$verify" == active ]] || die "Cloudflare doesn't say the token is active on account $account (got: $verify)"
+  gh secret set CLOUDFLARE_API_TOKEN -R "$repo" --env production --body "$token"
+  unset token
+  gh variable set CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production --body "$account"
+  echo "Production token: stored in $repo's production environment, for account $account."
 }
 
 # The studio app's installation, as JSON, matched by the Client ID that wiring
@@ -228,21 +289,22 @@ check_project() {
     commit="$(studio_main)"
   fi
 
-  # Ruleset: active on the default branch, PRs only, the one required check
-  # from GitHub Actions, nobody bypasses.
+  # Ruleset: active on the default branch, PRs only, exactly the required
+  # checks from GitHub Actions, nobody bypasses.
   ruleset="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$RULESET\") | .id" || true)"
   if [[ -z "$ruleset" ]]; then
     bad "no ruleset $RULESET"
   else
     rules="$(gh api "repos/$repo/rulesets/$ruleset" || echo '{}')"
-    jq -e --arg check "$REQUIRED_CHECK" --argjson app "$GITHUB_ACTIONS_APP_ID" '
+    jq -e --argjson checks "$(required_checks_json)" --argjson app "$GITHUB_ACTIONS_APP_ID" '
       .enforcement == "active"
       and .conditions.ref_name.include == ["~DEFAULT_BRANCH"]
       and (.bypass_actors | length) == 0
       and ([.rules[].type] | contains(["deletion", "non_fast_forward", "pull_request", "required_status_checks"]))
       and ([.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]]
-           == [{context: $check, integration_id: $app}])' <<<"$rules" >/dev/null &&
-      ok "ruleset: PRs only, requires '$REQUIRED_CHECK', no bypass" ||
+           | sort_by(.context)) == ([$checks[] | {context: ., integration_id: $app}] | sort_by(.context))' \
+      <<<"$rules" >/dev/null &&
+      ok "ruleset: PRs only, requires $(required_checks_json), no bypass" ||
       bad "ruleset $RULESET isn't as applied: $(jq -c '{enforcement, bypass_actors, rules}' <<<"$rules")"
   fi
 
@@ -258,6 +320,18 @@ check_project() {
   else
     bad "no production environment"
   fi
+  gh secret list -R "$repo" --env production --json name --jq '.[].name' 2>/dev/null |
+    grep -x CLOUDFLARE_API_TOKEN >/dev/null && ok "production token: stored" ||
+    bad "no CLOUDFLARE_API_TOKEN secret in the production environment"
+  [[ "$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null)" =~ ^[0-9a-f]{32}$ ]] &&
+    ok "production account: CLOUDFLARE_ACCOUNT_ID set" ||
+    bad "no CLOUDFLARE_ACCOUNT_ID variable in the production environment"
+
+  # The project's name in package.json, which names its Alchemy stack.
+  have="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/package.json" 2>/dev/null |
+    jq -r .name 2>/dev/null || true)"
+  [[ "$have" == "${repo#*/}" ]] && ok "package.json name: $have, which names the Alchemy stack" ||
+    bad "package.json name is '${have:-nothing}', not '${repo#*/}': it names the Alchemy stack"
 
   # The studio app sees the repo.
   json="$(studio_installation)"
@@ -299,7 +373,7 @@ projects() {
 
 # ── Main ───────────────────────────────────────────────────────────────────
 
-for tool in gh git jq; do command -v "$tool" >/dev/null || die "missing: $tool"; done
+for tool in gh git jq curl; do command -v "$tool" >/dev/null || die "missing: $tool"; done
 
 case "${1:-}" in
   --check)
@@ -318,7 +392,7 @@ case "${1:-}" in
     done
     ;;
   "" | -*)
-    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'
     [[ "${1:-}" == --help ]]
     ;;
   *)
@@ -330,6 +404,7 @@ case "${1:-}" in
     apply_settings "$repo"
     apply_ruleset "$repo"
     apply_environments "$repo"
+    apply_production_token "$repo"
     apply_app_access "$repo"
     apply_labels "$repo" "$commit"
     apply_studio_label

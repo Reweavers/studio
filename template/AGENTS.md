@@ -14,6 +14,12 @@ Domain vocabulary, deployment steps, local conventions that differ from Effect U
 - `alchemy.run.ts`: the Alchemy stack. It declares the Website, its bindings and the state store, which is on disk under `ALCHEMY_DEV=1` and in the Cloudflare account otherwise.
 - `test/`: Worker tests. They deploy the stack and call it over HTTP.
 
+### Deploys
+
+Every PR deploys its own preview, stage `pr-<n>`, to the preview account and runs the Worker tests against it; closing the PR removes the stage. Every merge to `main` deploys stage `prod` to the production account and checks that its URL answers. Both run in CI only: never deploy from a laptop. A preview is public and holds only test data, and the Worker tests run there with whatever a stage kept from earlier pushes, so they must not assume an empty store.
+
+The stack is named after the project, from `package.json`'s `name`: the state store that names its stages is shared by every project in an account. Mark each resource that holds data (a KV namespace, D1 database or R2 bucket) with `retainInProduction` in `alchemy.run.ts`, as `Visits` is, so a mistaken destroy of `prod` leaves users' data in place.
+
 ### Checks
 
 Run `pnpm check` before you finish; `scripts/check.sh` lists the gates it runs. Warnings fail. The Worker gate runs with no Cloudflare credentials, from the environment or `~/.alchemy`, so a resource that needs the real cloud (one marked `Alchemy.remote()`) fails it.

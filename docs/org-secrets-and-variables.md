@@ -8,7 +8,7 @@ Every secret and variable the studio keeps at the organisation level, all with v
 | --- | --- | --- |
 | `STUDIO_APP_PRIVATE_KEY` | The studio app's private key (PEM) | Every task that mints a studio app token |
 | `CLAUDE_CODE_OAUTH_TOKEN` | The one-year token from `claude setup-token` | Every task with a model |
-| `CLOUDFLARE_PREVIEW_API_TOKEN` | The preview account's account-owned API token | Preview deploys and destroys only |
+| `CLOUDFLARE_PREVIEW_API_TOKEN` | The preview account's account-owned API token | Preview deploys and destroys only: `pr.yml` passes it by name to its `preview` and `destroy` jobs |
 
 ## Variables
 
@@ -29,4 +29,4 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN --org <org> --visibility all
 gh variable set CLAUDE_CODE_OAUTH_TOKEN_EXPIRES --org <org> --visibility all --body YYYY-MM-DD
 ```
 
-Production Cloudflare tokens are not here: each project keeps its own in its `production` environment.
+Production Cloudflare tokens are not here: each project keeps its own in its `production` environment, as the secret `CLOUDFLARE_API_TOKEN` beside the production account's ID in the variable `CLOUDFLARE_ACCOUNT_ID`. The setup script stores both, and only `main.yml`'s deploy job, which runs in that environment, reads them.
