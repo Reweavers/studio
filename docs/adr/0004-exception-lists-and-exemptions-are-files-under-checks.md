@@ -7,7 +7,7 @@ A project keeps its exception lists and exemptions in a `checks/` folder at its 
 
 Only the per-file checks have exception lists. The whole-project checks (`install`, `unit`, `worker`) judge the project as a whole, so no file can be listed for them: the spec's adoption section already accepts them as-is or exempts them, and a list file for one fails the checks job. `scripts/check.sh` names each check as per-file or whole-project, and the verdict reads that from its results rather than keeping its own list.
 
-The files a project never changes are named in `scripts/ratchet-verdict.sh` in the studio repo: the five caller workflows (whether or not the project has them yet), `scripts/check.sh`, `tsconfig.json`, `.oxfmtrc.json`, `.oxlintrc.json`, `.oxlintrc.effect.json` and the stamp `.github/studio-stamp.json`. Only the studio app changes them, in an adoption PR (`studio/adopt-<check>`) or an upgrade PR (`studio/upgrade`). The Vitest configs are left to the project: they say where its tests live, not how strict a check is.
+The files a project never changes are named in `scripts/ratchet-verdict.sh` in the studio repo (since ADR 0005, in `scripts/studio-owned.txt`, which the verdict reads): the five caller workflows (whether or not the project has them yet), `scripts/check.sh`, `tsconfig.json`, `.oxfmtrc.json`, `.oxlintrc.json`, `.oxlintrc.effect.json` and the stamp `.github/studio-stamp.json`. Only the studio app changes them, in an adoption PR (`studio/adopt-<check>`) or an upgrade PR (`studio/upgrade`). The Vitest configs are left to the project: they say where its tests live, not how strict a check is.
 
 The human and the studio app are named to the checks job by the organisation variables `STUDIO_HUMAN_LOGIN` and `STUDIO_APP_LOGIN`.
 
@@ -26,4 +26,4 @@ Decided by the agent building #4 on 2026-12-06; the human may overrule it.
 - `pnpm check` passes a per-file check when every file it fails on is listed, and skips an exempt check, printing `EXEMPT`. It can't see the PR, so rules 1 to 4 and the studio-owned files are judged only in the checks job, by `scripts/ratchet-verdict.sh`; `scripts/ratchet-faults.sh` proves each rule case.
 - Until the upgrade's project leg is built (#15), a project follows a template change only through a PR the studio app opens on `studio/upgrade`: a PR from the human that changes a studio-owned file fails the checks job.
 - A new per-file baseline check needs a parser in `scripts/check.sh` for the files its output names, and a `<check>_listed` fault in `scripts/template-faults.sh`.
-- A new caller workflow or check config in the template is added to the studio-owned list in `scripts/ratchet-verdict.sh`, or it is the project's to change.
+- A new caller workflow or check config in the template is added to the studio-owned list, now `scripts/studio-owned.txt` (ADR 0005), or it is the project's to change.
