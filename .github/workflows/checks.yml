@@ -97,7 +97,9 @@ jobs:
           ref: main
           path: .studio-verdict
           persist-credentials: false
-          sparse-checkout: scripts/ratchet-verdict.sh
+          sparse-checkout: |
+            scripts/ratchet-verdict.sh
+            scripts/studio-owned.txt
           sparse-checkout-cone-mode: false
 
       # Studio-owned files unchanged, and rules 1 to 4 on exception lists and

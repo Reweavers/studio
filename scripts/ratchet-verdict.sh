@@ -27,22 +27,12 @@
 
 set -euo pipefail
 
-# The files a project never changes: the caller workflows, the baseline check
-# configs and the stamp. Only the studio app changes them, in an upgrade or
-# adoption PR. Add a template file here when it becomes one of these.
-STUDIO_OWNED=(
-  .github/workflows/pr.yml
-  .github/workflows/comment.yml
-  .github/workflows/main.yml
-  .github/workflows/issues.yml
-  .github/workflows/review.yml
-  scripts/check.sh
-  .oxfmtrc.json
-  .oxlintrc.json
-  .oxlintrc.effect.json
-  tsconfig.json
-  .github/studio-stamp.json
-)
+# The files a project never changes: one list, in studio-owned.txt beside this
+# script, which the upgrade's follow step reads too.
+STUDIO_OWNED=()
+while IFS= read -r line; do
+  [[ -z "$line" || "$line" == '#'* ]] || STUDIO_OWNED+=("$line")
+done <"$(dirname "${BASH_SOURCE[0]}")/studio-owned.txt"
 
 die() {
   printf 'error: %s\n' "$1" >&2

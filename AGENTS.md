@@ -20,6 +20,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 - Alchemy is in beta and its docs lag: for how it behaves, read its source in `template/node_modules/alchemy/src` and `template/node_modules/@alchemy.run/cloudflare/src`.
 - Changing `scripts/ratchet-verdict.sh`: run `scripts/ratchet-faults.sh`. A new rule case gets a `case_<what>` there; one the verdict must pass is named `allow_<what>`.
 - Changing `scripts/review-report.sh` or `scripts/review-diff.sh`: run `scripts/review-faults.sh`. A new report case gets a `case_<what>` there, named `allow_<what>` if `automated review` must pass it; a new diff rule gets a `case_diff_<what>`.
+- Changing `scripts/upgrade-follow.sh` or `scripts/studio-owned.txt`: run `scripts/upgrade-faults.sh`, and `scripts/ratchet-faults.sh` for the list, which the ratchet verdict reads too. A new follow outcome gets a `case_<what>` there.
 - Changing `standards/`: run `scripts/standards-check.sh`. A change to the check gets a `fault_<what>` in `scripts/standards-faults.sh`.
 - To wait for CI on a commit, in the studio or a project, run `scripts/wait-for-runs.sh OWNER/REPO COMMIT` in the background: it reads workflow runs, because GitHub can leave a finished check "in progress" for good.
 - `scripts/setup-project.sh` creates a project and reads its settings back. A PR that changes `template/.github/labels.json` says to run it with `--labels` once merged (ADR 0002).

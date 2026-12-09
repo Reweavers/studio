@@ -1,0 +1,244 @@
+# The upgrade's project leg, for the studio-owned files only (ADR 0005).
+# Model-free. A merge to main that changes a studio-owned file in template/,
+# or a dispatch by hand from main, brings every project's studio-owned files
+# and stamp up to this commit, as one upgrade PR per project that the studio
+# app opens on `studio/upgrade`. The ratchet passes exactly that PR, so it
+# merges with no bypass. The pinned set, the lockfile, exception lists and
+# the harness step are #15's.
+#
+# - `projects`: whether this push changed a studio-owned file, and every
+#   project, found as the setup script finds them. The run's own token reads
+#   them: projects are public.
+# - `follow`, one job per project, so a failure in one doesn't stop the
+#   others and still shows the run red. The follow step
+#   (scripts/upgrade-follow.sh) has no token. The posting step is the only
+#   one holding the studio app's token, minted per project and narrowed to
+#   that project's Contents, Pull requests and Workflows write: Workflows to
+#   push a caller. It rebuilds `studio/upgrade` from the project's main and
+#   force-pushes it, then opens the PR or updates the open one. A
+#   `studio/upgrade` holding a commit not by the studio app is the human's:
+#   it is left alone and the run says so. On a failure it posts the studio's
+#   failure comment on the project's open upgrade PR, if there is one.
+#
+# It respects STUDIO_PAUSED. Runs share one concurrency group and never
+# cancel each other; GitHub keeps one waiting run, the newest, whose commit
+# carries every change the one it replaced would have.
+
+name: upgrade projects
+
+on:
+  push:
+    branches: [main]
+    # A first filter; the `projects` job decides on the studio-owned list.
+    paths: [template/**]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.repository }}-upgrade-projects
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  projects:
+    if: ${{ vars.STUDIO_PAUSED == '' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      projects: ${{ steps.projects.outputs.projects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # A push follows only if it changed a studio-owned file in template/; a
+      # dispatch by hand always does. A push whose earlier commit isn't known
+      # follows too.
+      - name: Studio-owned change
+        id: change
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" != push ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "follow=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+          follow=false
+          while IFS= read -r path; do
+            [[ -z "$path" || "$path" == '#'* ]] && continue
+            if grep -qxF "template/$path" <<<"$changed"; then
+              echo "Studio-owned and changed: template/$path"
+              follow=true
+            fi
+          done <scripts/studio-owned.txt
+          [[ "$follow" == true ]] || echo "::notice::No studio-owned file in template/ changed: projects have nothing to follow."
+          echo "follow=$follow" >>"$GITHUB_OUTPUT"
+
+      - name: Projects
+        id: projects
+        if: ${{ steps.change.outputs.follow == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          names="$(scripts/list-projects.sh "$ORG")"
+          echo "Projects: ${names//$'\n'/, }"
+          echo "projects=$(jq -Rnc '[inputs | select(length > 0)]' <<<"$names")" >>"$GITHUB_OUTPUT"
+
+  follow:
+    name: ${{ matrix.project }}
+    needs: projects
+    if: ${{ needs.projects.outputs.projects != '' && needs.projects.outputs.projects != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.projects.outputs.projects) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: ${{ github.repository_owner }}/${{ matrix.project }}
+      APP: ${{ vars.STUDIO_APP_LOGIN }}
+    steps:
+      - name: Studio app token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.project }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      # The template, the follow step and the failure comment at this commit,
+      # with the history the PR body names commits from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .studio
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.REPO }}
+          ref: main
+          path: project
+          persist-credentials: false
+
+      # No token. The project's main, followed, left in the working tree.
+      - name: Follow
+        id: follow
+        working-directory: project
+        run: |
+          from="$(jq -r '.commit // empty' .github/studio-stamp.json)"
+          bash ../.studio/scripts/upgrade-follow.sh --template ../.studio/template \
+            --studio "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" >"$RUNNER_TEMP/followed.txt"
+          if [[ ! -s "$RUNNER_TEMP/followed.txt" ]]; then
+            echo "::notice::$REPO is up to date: its studio-owned files are the template's at ${GITHUB_SHA:0:7}. Skipped."
+            echo "$REPO: up to date, skipped." >>"$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/followed.txt"
+          echo "changed=true" >>"$GITHUB_OUTPUT"
+          echo "from=$from" >>"$GITHUB_OUTPUT"
+
+      # The PR body: the studio commits that changed a studio-owned file in
+      # template/ since the stamp's commit, and the files this PR changes.
+      - name: PR body
+        if: ${{ steps.follow.outputs.changed == 'true' }}
+        working-directory: .studio
+        env:
+          FROM: ${{ steps.follow.outputs.from }}
+          URL: ${{ github.server_url }}/${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          owned=()
+          while IFS= read -r path; do
+            [[ -z "$path" || "$path" == '#'* ]] || owned+=("template/$path")
+          done <scripts/studio-owned.txt
+          {
+            echo "Brings this project's studio-owned files up to the studio's template at [\`${GITHUB_SHA:0:7}\`]($URL/commit/$GITHUB_SHA)."
+            echo
+            if [[ -n "$FROM" ]] && git cat-file -e "$FROM^{commit}" 2>/dev/null; then
+              echo "**Studio commits** since \`${FROM:0:7}\` that changed them ([compare]($URL/compare/$FROM...$GITHUB_SHA)):"
+              echo
+              git log --format="- [\`%h\`]($URL/commit/%H) %s" "$FROM..$GITHUB_SHA" -- "${owned[@]}" | head -50
+            else
+              echo "**Studio commits:** the stamp named no commit on the studio's main, so none are listed."
+            fi
+            echo
+            echo "**Files changed:**"
+            echo
+            # shellcheck disable=SC2016 # backticks for Markdown, not the shell
+            sed 's/^\([a-z]*\) \(.*\)$/- \1 `\2`/' "$RUNNER_TEMP/followed.txt"
+            echo
+            echo "Model-free: opened by the [upgrade projects]($RUN_URL) workflow, rebuilt from \`main\` on each studio change while it is open. Push a commit to this branch to take it over: the workflow then leaves it alone."
+          } >"$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+
+      # The only step with the token. The branch is the studio app's while
+      # every commit on it since main is the studio app's; then it is
+      # rebuilt and force-pushed, with a lease on what was read, so a push
+      # in between isn't overwritten.
+      - name: Post
+        if: ${{ steps.follow.outputs.changed == 'true' }}
+        working-directory: project
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          remote="https://github.com/$REPO.git"
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+
+          seen="$(git ls-remote "$remote" refs/heads/studio/upgrade | cut -f1)"
+          if [[ -n "$seen" ]]; then
+            git fetch -q "$remote" "+refs/heads/studio/upgrade:refs/remotes/upgrade"
+            others="$(git log --format='%an <%ae>' "HEAD..refs/remotes/upgrade" | grep -vxF "$APP <$email>" | sort -u || true)"
+            if [[ -n "$others" ]]; then
+              echo "::notice::$REPO's studio/upgrade has commits not by the studio app, so the human has taken it over: left alone. By: ${others//$'\n'/, }"
+              echo "$REPO: studio/upgrade taken over by ${others//$'\n'/, }; left alone." >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          git add -A
+          git -c user.name="$APP" -c user.email="$email" \
+            commit -q -m "Follow the studio's template at ${GITHUB_SHA:0:7}" -m "$(cat "$RUNNER_TEMP/followed.txt")"
+          git -c http.extraheader="$auth" push -q --force-with-lease="refs/heads/studio/upgrade:$seen" \
+            "$remote" HEAD:refs/heads/studio/upgrade
+
+          title="Upgrade the studio-owned files to studio@${GITHUB_SHA:0:7}"
+          number="$(gh pr list -R "$REPO" --head studio/upgrade --base main --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" -R "$REPO" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+            echo "$REPO: upgrade PR #$number updated." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            url="$(gh pr create -R "$REPO" --base main --head studio/upgrade --title "$title" --body-file "$RUNNER_TEMP/body.md")"
+            echo "$REPO: upgrade PR opened, $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Open upgrade PR
+        id: open
+        if: ${{ failure() && steps.token.outputs.token != '' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          echo "number=$(gh pr list -R "$REPO" --head studio/upgrade --base main --state open --json number --jq '.[0].number // empty')" >>"$GITHUB_OUTPUT"
+
+      - name: Failure comment
+        if: ${{ failure() && steps.open.outputs.number != '' }}
+        uses: ./.studio/.github/actions/failure-comment
+        with:
+          token: ${{ steps.token.outputs.token }}
+          repository: ${{ env.REPO }}
+          number: ${{ steps.open.outputs.number }}
+          task: Upgrade
+          reason: Following the template's studio-owned files failed, so this PR wasn't brought up to the studio's latest template.
+          retry: Re-run the failed job from the run's page in Actions in the studio repo.
