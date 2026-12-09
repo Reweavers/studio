@@ -40,6 +40,7 @@ const appUrl = Effect.gen(function* () {
 afterAll.skipIf(stageNamedOutside)(destroy(Stack))
 
 const Visits = Schema.Struct({ visits: Schema.Number })
+const Version = Schema.Struct({ id: Schema.String })
 
 // NOTE: A Worker just created on workers.dev can answer 404 for some seconds,
 // on its own routes and its assets alike, before it serves at all. A 404 never
@@ -86,5 +87,20 @@ test(
     const response = yield* getOk(url)
 
     expect(yield* response.text).toContain('<div id="root">')
+  }),
+)
+
+test(
+  'answers its version',
+  Effect.gen(function* () {
+    const url = yield* appUrl
+
+    const version = yield* getOk(`${url}/api/version`).pipe(
+      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Version)),
+    )
+
+    // Whether it is this deploy's version is prod.yml's question: right after
+    // a deploy, the one before can still answer.
+    expect(version.id).not.toBe('')
   }),
 )
