@@ -3,7 +3,8 @@
 #
 # Callers hold only triggers, concurrency, permissions and named secrets. The
 # job names `checks` and `preview` are a contract: the ruleset requires
-# `checks / pnpm check` and `preview / deploy and test`.
+# `checks / pnpm check` and `preview / deploy and test`. The `review` job sets
+# the check run `automated review`, which is not required.
 
 name: pr
 
@@ -26,6 +27,21 @@ jobs:
   checks:
     if: ${{ github.event.action != 'closed' }}
     uses: Reweavers/studio/.github/workflows/checks.yml@main
+
+  # Automated review, once the checks pass: a red commit gets no review, and
+  # nor does a draft. The OAuth token and the studio app's key only. Its own
+  # token reads the PR and the ticket it closes; the studio app's token,
+  # minted inside, posts.
+  review:
+    needs: checks
+    uses: Reweavers/studio/.github/workflows/review.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
 
   # The preview token only: deploys stage pr-<n> and tests it.
   preview:

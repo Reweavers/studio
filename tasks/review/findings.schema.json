@@ -1,0 +1,28 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "findings"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "description": "Two or three sentences on the PR as a whole: what it does and whether it does what its ticket asks."
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "title", "why", "path", "line", "standard", "upstream"],
+        "properties": {
+          "severity": { "enum": ["blocking", "suggestion", "lesson"] },
+          "title": { "type": "string", "minLength": 1, "description": "One line naming the problem." },
+          "why": { "type": "string", "minLength": 1, "description": "Why it matters, and what to do instead." },
+          "path": { "type": ["string", "null"], "description": "The file, relative to the project's root, or null for the PR as a whole." },
+          "line": { "type": ["integer", "null"], "minimum": 1, "description": "The line in the PR's version of the file, or null." },
+          "standard": { "type": ["string", "null"], "description": "The file name of the standard it rests on, as in .studio/standards/, such as no-type-assertions.md; or null." },
+          "upstream": { "type": ["string", "null"], "description": "When no standard covers it: the https URL of the upstream doc it rests on; or null." }
+        }
+      }
+    }
+  }
+}

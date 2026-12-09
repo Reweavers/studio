@@ -1,0 +1,260 @@
+# Automated review, reusable. Every project's `pr.yml` calls it at `@main`
+# from its `review` job, after `checks` passes, as a later job of the same
+# run. It never reads STUDIO_PAUSED: review is exempt.
+#
+# Two jobs, so the model never holds a token that can post:
+#
+# - `harness`: a model-free step gathers what review reads, then Claude Code,
+#   through the Claude Code GitHub Action in automation mode, reads it and
+#   answers with findings, which a model-free step writes to a file. Its only
+#   tools read files; its only GitHub token is the run's own, which can read
+#   and never write; it never pushes or posts.
+# - `post`: model-free, skipped if the run was cancelled. It mints a 1-hour
+#   studio app token narrowed to Contents read and Pull requests and Checks
+#   write, posts one review report and sets the check run `automated review`,
+#   failed if any finding is blocking. That check is not required. On a
+#   failure anywhere in the run, it posts a studio app comment on the PR with
+#   the run link, the reason and the hidden `<!-- studio:failure -->` marker.
+#   There are no automatic retries: the human re-runs it in Actions.
+#
+# The task definition, tasks/review/, the standards and the scripts are read
+# from the studio repo at this workflow's own commit (job.workflow_sha), so
+# they always match this wiring.
+#
+# The actor check: a run starts only when the event's actor, and whoever
+# re-ran it, is the human or the studio app, named by the organisation
+# variables STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN. With either unset, nobody
+# counts as that one. Every task with a model starts on the same check.
+#
+# It receives the OAuth token and the studio app's key, and nothing else:
+# the caller passes both by name. The caller's job must grant the run's own
+# token Contents, Pull requests and Issues read, to gather the diff and the
+# ticket the PR closes.
+
+name: review
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
+        required: true
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the posting job only."
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  harness:
+    name: harness
+    # A draft gets no review, and nor does an event from anyone else.
+    if: >-
+      github.event.pull_request.draft == false
+      && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      # The PR's merge commit and its first parent, the base it merges into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      # The task definition, the standards and the diff script, at this
+      # workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            tasks/review
+            standards
+            scripts/review-diff.sh
+          sparse-checkout-cone-mode: false
+
+      # Model-free. The diff without lockfiles, generated files or pure pin
+      # bumps; the PR's title and description; the ticket it closes, without
+      # its comments. Nobody's comments, no earlier review, no coverage.
+      - name: What review reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p .review
+          bash .studio/scripts/review-diff.sh HEAD^1 HEAD >.review/diff.txt
+          # shellcheck disable=SC2016 # GraphQL variables, not shell ones
+          query='query($owner: String!, $name: String!, $number: Int!) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) {
+                title body
+                closingIssuesReferences(first: 5) { nodes { number title body } }
+              }
+            }
+          }'
+          gh api graphql -f query="$query" -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$PR" \
+            --jq '.data.repository.pullRequest' >"$RUNNER_TEMP/pr.json"
+          jq -r --arg pr "$PR" '
+            "# PR #\($pr): \(.title)\n\n\(.body // "(no description)")\n",
+            (.closingIssuesReferences.nodes
+              | if length == 0 then "# Ticket\n\nThe PR closes no ticket.\n"
+                else .[] | "# Ticket #\(.number): \(.title)\n\n\(.body // "(no description)")\n"
+                end)
+          ' "$RUNNER_TEMP/pr.json" >.review/pr.md
+          echo "Review reads $(grep -c '^diff --git' .review/diff.txt || true) changed files, and:"
+          sed -n '/^Left out/,/^$/p' .review/diff.txt
+
+      # The pin and the prompt from the task definition: the model and effort
+      # in its front matter, the instructions after it.
+      - name: Task definition
+        id: task
+        run: |
+          task=.studio/tasks/review/task.md
+          front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
+          model="$(sed -n 's/^model: *//p' <<<"$front")"
+          effort="$(sed -n 's/^effort: *//p' <<<"$front")"
+          if [[ -z "$model" || -z "$effort" ]]; then
+            echo "::error::$task's front matter must name a model and an effort."
+            exit 1
+          fi
+          schema="$(jq -c . .studio/tasks/review/findings.schema.json)"
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "args=--model $model --effort $effort --tools Read,Glob,Grep --allowedTools Read,Glob,Grep --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "prompt<<$delimiter"
+            awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
+            echo "$delimiter"
+          } >>"$GITHUB_OUTPUT"
+          echo "Review runs $model at $effort effort."
+
+      # The model reads files and answers; it has no tool that writes, runs a
+      # command or reaches the network, and the run's own token can't write.
+      # allowed_bots lets the action run on the studio app's own PRs: the
+      # actor check above already decided who may start a run.
+      - name: Harness
+        id: harness
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          prompt: ${{ steps.task.outputs.prompt }}
+          claude_args: ${{ steps.task.outputs.args }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
+
+      # Model-free: the findings file the posting job reads.
+      - name: Findings file
+        env:
+          FINDINGS: ${{ steps.harness.outputs.structured_output }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/findings"
+          printf '%s\n' "$FINDINGS" >"$RUNNER_TEMP/findings/findings.json"
+          if ! jq -e 'type == "object"' "$RUNNER_TEMP/findings/findings.json" >/dev/null 2>&1; then
+            echo "::error::The harness step gave no findings."
+            exit 1
+          fi
+          jq -r '"\(.findings | length) findings: \([.findings[] | .severity] | group_by(.) | map("\(length) \(.[0])") | join(", "))"' \
+            "$RUNNER_TEMP/findings/findings.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: findings
+          path: ${{ runner.temp }}/findings/findings.json
+          retention-days: 7
+          if-no-files-found: error
+
+  post:
+    name: post
+    needs: harness
+    if: ${{ !cancelled() && needs.harness.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Studio app token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+          permission-checks: write
+
+      # The standards review read, the report script and the failure
+      # comment, at this workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            standards
+            scripts/review-report.sh
+            .github/actions/failure-comment
+          sparse-checkout-cone-mode: false
+
+      - if: ${{ needs.harness.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: findings
+          path: ${{ runner.temp }}/findings
+
+      - name: Review report
+        id: report
+        if: ${{ needs.harness.result == 'success' }}
+        env:
+          STUDIO: ${{ job.workflow_repository }}
+          STUDIO_SHA: ${{ job.workflow_sha }}
+        run: |
+          bash .studio/scripts/review-report.sh \
+            --findings "$RUNNER_TEMP/findings/findings.json" \
+            --standards .studio/standards \
+            --standards-url "$GITHUB_SERVER_URL/$STUDIO/blob/$STUDIO_SHA/standards" \
+            --code-url "$GITHUB_SERVER_URL/$REPO/blob/$HEAD_SHA" \
+            --report "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
+
+      # One review report, as a comment review on the PR's head commit, then
+      # the check run. The marker names the commit it reviewed.
+      - name: Post
+        if: ${{ needs.harness.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          CONCLUSION: ${{ steps.report.outputs.conclusion }}
+          TITLE: ${{ steps.report.outputs.title }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          body="<!-- studio:review-report $HEAD_SHA -->"$'\n'"$(cat "$RUNNER_TEMP/report.md")"
+          jq -n --arg body "$body" --arg sha "$HEAD_SHA" \
+            '{commit_id: $sha, event: "COMMENT", body: $body}' |
+            gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input - --jq '"Review report: \(.html_url)"'
+          jq -n --arg sha "$HEAD_SHA" --arg conclusion "$CONCLUSION" --arg title "$TITLE" \
+            --rawfile summary "$RUNNER_TEMP/report.md" --arg url "$RUN_URL" \
+            '{name: "automated review", head_sha: $sha, status: "completed", conclusion: $conclusion,
+              details_url: $url, output: {title: $title, summary: $summary}}' |
+            gh api -X POST "repos/$REPO/check-runs" --input - --jq '"automated review: \(.conclusion), \(.html_url)"'
+
+      - name: Failure comment
+        if: ${{ failure() || needs.harness.result != 'success' }}
+        uses: ./.studio/.github/actions/failure-comment
+        with:
+          token: ${{ steps.token.outputs.token }}
+          number: ${{ github.event.pull_request.number }}
+          task: automated review
+          reason: >-
+            ${{ needs.harness.result != 'success'
+              && format('The harness job ended {0}: it gave no findings, so nothing was posted.', needs.harness.result)
+              || 'Posting the review report failed.' }}
