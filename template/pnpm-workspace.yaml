@@ -9,32 +9,3 @@ savePrefix: ''
 # `pnpm run` must not install first: that would rewrite the lockfile before
 # `pnpm check` gets to its frozen install.
 verifyDepsBeforeRun: false
-# Exact versions let through the release age, each with the human's explicit
-# permission (#25, 2026-12-03 and 2026-12-04). Remove them once they are 3 days
-# old, from about 2026-12-06 02:00 UTC.
-minimumReleaseAgeExclude:
-  - effect@4.2.0
-  - '@effect/platform-browser@4.2.0'
-  - '@effect/platform-bun@4.2.0'
-  - '@effect/platform-node@4.2.0'
-  - '@effect/platform-node-shared@4.2.0'
-  - '@effect/sql-d1@4.2.0'
-  - '@effect/ui-devtools@4.2.0'
-  - '@effect/vitest@4.2.0'
-  - alchemy@2.0.0-beta.88
-  - '@alchemy.run/acme@2.0.0-beta.88'
-  - '@alchemy.run/cloudflare@2.0.0-beta.88'
-  - '@alchemy.run/cloudflare-runtime@2.0.0-beta.88'
-  - '@alchemy.run/docker@2.0.0-beta.88'
-  - '@alchemy.run/frontend-frameworks@2.0.0-beta.88'
-  - '@alchemy.run/node-utils@2.0.0-beta.88'
-  - '@alchemy.run/redis@2.0.0-beta.88'
-  - '@alchemy.run/sql@2.0.0-beta.88'
-  - '@alchemy.run/test@2.0.0-beta.88'
-  - '@distilled.cloud/acme@1.0.0-rc.23'
-  - '@distilled.cloud/aws@1.0.0-rc.23'
-  - '@distilled.cloud/aws4signer@1.0.0-rc.23'
-  - '@distilled.cloud/cloudflare@1.0.0-rc.23'
-  - '@distilled.cloud/core@1.0.0-rc.23'
-  - '@distilled.cloud/iceberg@1.0.0-rc.23'
-  - '@distilled.cloud/s3@1.0.0-rc.23'
