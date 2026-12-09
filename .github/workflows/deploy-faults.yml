@@ -1,0 +1,33 @@
+# Studio PRs that change a deploy workflow or the fault script: prove each
+# deploy step's script still passes and fails as its cases say. Any WRONG
+# line fails the check.
+
+name: deploy faults
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - .github/workflows/prod.yml
+      - .github/workflows/preview.yml
+      - .github/workflows/destroy.yml
+      - scripts/deploy-faults.sh
+      - .github/workflows/deploy-faults.yml
+
+concurrency:
+  group: ${{ github.repository }}-deploy-faults-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-faults:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - run: scripts/deploy-faults.sh

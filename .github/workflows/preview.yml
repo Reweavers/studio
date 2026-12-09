@@ -55,9 +55,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       # The Worker test with ALCHEMY_DEV unset: it deploys the stage, then
-      # tests it over HTTP.
+      # tests it over HTTP. Verbose, so the log names every test it passed.
       - name: Deploy and test
-        run: env -u ALCHEMY_DEV ALCHEMY_TEST_STAGE="$STAGE" pnpm exec vitest run --config vitest.worker.config.ts
+        run: env -u ALCHEMY_DEV ALCHEMY_TEST_STAGE="$STAGE" pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose
 
       # The URL the stage's last deploy wrote to the state store, for the
       # environment link and the job summary. Read whether or not the test
