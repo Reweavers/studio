@@ -4,6 +4,7 @@ import * as Option from 'effect/Option'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as HttpClient from 'effect/http/HttpClient'
+import type * as HttpClientError from 'effect/http/HttpClientError'
 import * as HttpClientResponse from 'effect/http/HttpClientResponse'
 import * as HttpIncomingMessage from 'effect/http/HttpIncomingMessage'
 import { expect } from 'vitest'
@@ -40,9 +41,26 @@ afterAll.skipIf(stageNamedOutside)(destroy(Stack))
 
 const Visits = Schema.Struct({ visits: Schema.Number })
 
-const getVisits = (url: string) =>
-  HttpClient.get(`${url}/api/visits`).pipe(
+// NOTE: A Worker just created on workers.dev can answer 404 for some seconds,
+// on its own routes and its assets alike, before it serves at all. A 404 never
+// reached the Worker, so it counted no visit and is asked again, every 2
+// seconds for up to 30. Any other status fails at once.
+const isNotServingYet = (error: HttpClientError.HttpClientError) =>
+  error.reason._tag === 'StatusCodeError' &&
+  error.reason.response.status === 404
+
+const getOk = (url: string) =>
+  HttpClient.get(url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.retry({
+      while: isNotServingYet,
+      schedule: Schedule.spaced('2 seconds'),
+      times: 15,
+    }),
+  )
+
+const getVisits = (url: string) =>
+  getOk(`${url}/api/visits`).pipe(
     Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Visits)),
   )
 
@@ -60,21 +78,12 @@ test(
   }),
 )
 
-// NOTE: A Worker just created on workers.dev answers its own routes before it
-// serves its static assets: `/` can answer 404 for some seconds. So the page is
-// asked for again, every 2 seconds for up to 30, until it answers 200.
-const getApp = (url: string) =>
-  HttpClient.get(url).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.retry({ schedule: Schedule.spaced('2 seconds'), times: 15 }),
-  )
-
 test(
   'serves the app',
   Effect.gen(function* () {
     const url = yield* appUrl
 
-    const response = yield* getApp(url)
+    const response = yield* getOk(url)
 
     expect(yield* response.text).toContain('<div id="root">')
   }),
