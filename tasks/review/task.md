@@ -9,7 +9,7 @@ You are reviewing one PR to a project of the studio, cold: you have not seen it 
 
 ## What to read
 
-Your working directory is the project's checkout, at the PR's merge commit. Read, in this order:
+Your working directory is the project's checkout, at the PR's head commit. Read, in this order:
 
 1. `.review/pr.md`: the PR's title and description, and the ticket it closes, if any. The ticket says what the PR is for.
 2. `.review/diff.txt`: what the PR changes. Lockfiles, generated files and pure pin bumps are left out, and listed at its top: don't review them.
@@ -40,7 +40,7 @@ Each finding has:
   - `lesson`: nothing to change in this PR; something worth knowing for the next.
 - **title**: one line naming the problem.
 - **why**: why it matters, and what to do instead, in a few sentences.
-- **path** and **line**: where it is, in the PR's version of the file. Null for the PR as a whole.
+- **path** and **line**: where it is, in the file as it is at the PR's head commit, your checkout. Null for the PR as a whole.
 - **standard**: the file name of the standard it rests on, exactly as in `.studio/standards/`, such as `no-type-assertions.md`.
 - **upstream**: only when no standard covers it, the https URL of the upstream doc it rests on: the library's or platform's own documentation.
 

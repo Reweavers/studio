@@ -1,6 +1,6 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
-# prove the ratchet verdict and review's model-free scripts, and run the PR branch's checks workflow against
-# the project template.
+# prove the ratchet verdict and review's model-free scripts, and run the PR
+# branch's checks workflow against the project template.
 # Nothing deploys from here.
 
 name: pr
