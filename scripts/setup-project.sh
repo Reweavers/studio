@@ -164,13 +164,30 @@ has_production_token() {
 
 is_account_id() { [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
 
+# The preview account's ID, from the organisation variable wiring step 1
+# stored. A production ID must differ from it: both are 32 hex characters, so
+# only this tells a pasted preview ID apart.
+preview_account_id() {
+  gh variable get CLOUDFLARE_PREVIEW_ACCOUNT_ID --org "$ORG" 2>/dev/null || true
+}
+
+# Prints why $1 can't be the production account's ID, or nothing when it can.
+production_account_id_problem() {
+  local id="$1" preview="$2"
+  if ! is_account_id "$id"; then
+    echo "not 32 hex characters"
+  elif [[ "$id" == "$preview" ]]; then
+    echo "it's the preview account's ID (CLOUDFLARE_PREVIEW_ACCOUNT_ID)"
+  fi
+}
+
 # The production token: made by hand in the production account's dashboard,
 # trimmed to what the app uses, and stored in the repo's `production`
 # environment as CLOUDFLARE_API_TOKEN, beside the account's ID as the variable
 # CLOUDFLARE_ACCOUNT_ID. main.yml's deploy job takes both from there. The
 # scratch project has its own, like every project.
 apply_production_token() {
-  local repo="$1" account="" token verify reply
+  local repo="$1" account="" preview problem token verify reply
   if has_production_token "$repo"; then
     if [[ ! -t 0 ]]; then
       echo "Production token: stored already, kept."
@@ -186,9 +203,18 @@ apply_production_token() {
     return
   fi
 
+  preview="$(preview_account_id)"
+  is_account_id "$preview" ||
+    die "can't read the organisation variable CLOUDFLARE_PREVIEW_ACCOUNT_ID, which a production ID must differ from"
   account="$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)"
-  until is_account_id "$account"; do
-    read -r -p "The production account's ID (32 hex characters; in its dashboard, Cmd/Ctrl+K, 'Copy account ID'): " account
+  problem="$(production_account_id_problem "$account" "$preview")"
+  if [[ -n "$account" && -n "$problem" ]]; then
+    echo "The stored production account ID won't do: $problem."
+  fi
+  while [[ -n "$problem" ]]; do
+    read -r -p "The Cloudflare production account's ID (32 hex characters; in its dashboard, Cmd/Ctrl+K, 'Copy account ID'): " account
+    problem="$(production_account_id_problem "$account" "$preview")"
+    [[ -z "$problem" ]] || echo "That won't do: $problem."
   done
 
   cat <<TEXT
@@ -270,7 +296,7 @@ apply_dependabot() {
 # ── Read back ──────────────────────────────────────────────────────────────
 
 check_project() {
-  local repo="$1" json stamp commit labels want want_labels have rules ruleset
+  local repo="$1" json stamp commit labels want want_labels have rules ruleset problem
   echo "Reading back $repo:"
   if ! json="$(gh api "repos/$repo" 2>/dev/null)"; then
     bad "$repo doesn't exist"
@@ -329,9 +355,14 @@ check_project() {
   fi
   has_production_token "$repo" && ok "production token: stored" ||
     bad "no CLOUDFLARE_API_TOKEN secret in the production environment"
-  is_account_id "$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)" &&
-    ok "production account: CLOUDFLARE_ACCOUNT_ID set" ||
+  have="$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)"
+  if [[ -z "$have" ]]; then
     bad "no CLOUDFLARE_ACCOUNT_ID variable in the production environment"
+  else
+    problem="$(production_account_id_problem "$have" "$(preview_account_id)")"
+    [[ -z "$problem" ]] && ok "production account: CLOUDFLARE_ACCOUNT_ID set, not the preview account's" ||
+      bad "production CLOUDFLARE_ACCOUNT_ID won't do: $problem"
+  fi
 
   # The project's name in package.json, which names its Alchemy stack.
   have="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$repo/contents/package.json" 2>/dev/null |
