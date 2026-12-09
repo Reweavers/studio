@@ -145,7 +145,6 @@ added .github/studio-stamp.json'
 # The real template: a project behind on one caller follows only that one.
 # Every studio-owned path the template holds must be the template's.
 case_real_template() {
-  template="$work/template"
   rm -rf "$work/template" "$work/project"
   cp -Rp "$studio_root/template" "$work/template"
   rm -rf "$work/template/node_modules"
