@@ -1,0 +1,70 @@
+# The PR's preview torn down, reusable. Every project's `pr.yml` calls it at
+# `@main` from its `destroy` job when the PR closes, merged or not.
+#
+# It destroys stage `pr-<n>` in the preview account whole, then reads the
+# state store back and fails if the stage is still there. A failed destroy
+# shows as a failed run, which GitHub emails; the human cleans up.
+#
+# It receives the preview token and nothing else.
+
+name: destroy
+
+on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        description: "The preview account's token: the organisation secret CLOUDFLARE_PREVIEW_API_TOKEN."
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  destroy:
+    name: destroy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      STAGE: pr-${{ github.event.pull_request.number }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_PREVIEW_ACCOUNT_ID }}
+    steps:
+      # The PR's last commit: its stack is the one the preview deployed. A
+      # closed PR may have no merge commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # A stage that was never deployed, as when every preview run failed
+      # early, destroys as a no-op.
+      - name: Destroy
+        run: env -u ALCHEMY_DEV pnpm exec alchemy destroy --stage "$STAGE" --yes
+
+      # The stack is named after the project, in package.json. Listing a stage
+      # the store doesn't hold fails with "path does not exist".
+      - name: Read back
+        run: |
+          stack="$(jq -r .name package.json)"
+          status=0
+          output="$(env -u ALCHEMY_DEV pnpm exec alchemy state list "$stack/$STAGE" 2>&1)" || status=$?
+          if ((status == 0)); then
+            echo "::error::$stack/$STAGE is still in the preview account's state store:"
+            echo "$output"
+            exit 1
+          fi
+          if ! grep -q "path does not exist" <<<"$output"; then
+            echo "::error::Couldn't read the preview account's state store back:"
+            echo "$output"
+            exit 1
+          fi
+          echo "$stack/$STAGE is gone from the preview account." | tee -a "$GITHUB_STEP_SUMMARY"

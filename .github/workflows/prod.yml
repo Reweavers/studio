@@ -1,0 +1,82 @@
+# The production deploy, reusable. Every project's `main.yml` calls it at
+# `@main` on each push to main, which only the human's merge makes.
+#
+# It deploys stage `prod` to the production account, then smoke-checks it:
+# one read-only GET of the production URL, which must answer HTTP 200.
+#
+# The caller passes no secrets. The job runs in the repo's `production`
+# environment, which only main may deploy to, and takes from it the project's
+# production token, CLOUDFLARE_API_TOKEN, and the production account's ID,
+# the variable CLOUDFLARE_ACCOUNT_ID: the setup script stores both there.
+
+name: prod
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ steps.url.outputs.url }}
+    env:
+      STAGE: prod
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Deploy
+        run: env -u ALCHEMY_DEV pnpm exec alchemy deploy --stage "$STAGE" --yes
+
+      # The URL the deploy wrote to the state store. The stack is named after
+      # the project, in package.json.
+      - name: Production URL
+        id: url
+        run: |
+          stack="$(jq -r .name package.json)"
+          output="$(env -u ALCHEMY_DEV pnpm exec alchemy state read "$stack/$STAGE/output" 2>&1)" || true
+          url="$(sed -n 's/^ *"url": *"\(https:[^"]*\)".*/\1/p' <<<"$output" | head -n 1)"
+          if [[ -z "$url" ]]; then
+            echo "::error::No url in $stack/$STAGE's output:"
+            echo "$output"
+            exit 1
+          fi
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+          echo "Production: $url" >>"$GITHUB_STEP_SUMMARY"
+
+      # Read-only, and the last step. Retries cover a first deploy's
+      # workers.dev name still propagating; a broken URL fails every try.
+      - name: Smoke check
+        env:
+          URL: ${{ steps.url.outputs.url }}
+        run: |
+          status=""
+          for attempt in 1 2 3 4 5 6; do
+            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 "$URL" || true)"
+            [[ "$status" == 200 ]] && break
+            echo "Attempt $attempt: HTTP ${status:-none} from $URL"
+            sleep 10
+          done
+          if [[ "$status" != 200 ]]; then
+            echo "::error::$URL answered HTTP ${status:-none}, not 200."
+            exit 1
+          fi
+          echo "Smoke check: $URL answered HTTP 200." | tee -a "$GITHUB_STEP_SUMMARY"

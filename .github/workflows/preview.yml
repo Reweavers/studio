@@ -1,0 +1,77 @@
+# The PR's preview, reusable. Every project's `pr.yml` calls it at `@main`
+# from its `preview` job, beside `checks`, on the same events.
+#
+# One job, so one status check: `<caller job> / deploy and test`. A project's
+# ruleset requires that name, so renaming this job breaks every project's
+# merges until its ruleset follows.
+#
+# It deploys stage `pr-<n>` to the preview account and runs the Worker test
+# against it: the test harness deploys the stack into the stage that
+# `ALCHEMY_TEST_STAGE` names, and leaves that stage standing. The preview is
+# public on workers.dev and holds only test data. The PR's `destroy` job
+# removes it when the PR closes.
+#
+# It receives the preview token and nothing else. It runs the PR's own code
+# with that token, so a PR can reach the preview account and never production.
+
+name: preview
+
+on:
+  workflow_call:
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        description: "The preview account's token: the organisation secret CLOUDFLARE_PREVIEW_API_TOKEN."
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-and-test:
+    name: deploy and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The app's own secrets keep their test values here.
+    environment:
+      name: preview
+      url: ${{ steps.url.outputs.url }}
+    env:
+      STAGE: pr-${{ github.event.pull_request.number }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_PREVIEW_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # The Worker test with ALCHEMY_DEV unset: it deploys the stage, then
+      # tests it over HTTP.
+      - name: Deploy and test
+        run: env -u ALCHEMY_DEV ALCHEMY_TEST_STAGE="$STAGE" pnpm exec vitest run --config vitest.worker.config.ts
+
+      # The URL the stage's last deploy wrote to the state store, for the
+      # environment link and the job summary. Read whether or not the test
+      # passed, so a failing preview can still be opened. The stack is named
+      # after the project, in package.json.
+      - name: Preview URL
+        id: url
+        if: ${{ !cancelled() }}
+        run: |
+          stack="$(jq -r .name package.json)"
+          output="$(env -u ALCHEMY_DEV pnpm exec alchemy state read "$stack/$STAGE/output" 2>&1)" || true
+          url="$(sed -n 's/^ *"url": *"\(https:[^"]*\)".*/\1/p' <<<"$output" | head -n 1)"
+          if [[ -z "$url" ]]; then
+            echo "::warning::No url in $stack/$STAGE's output: $output"
+            exit 0
+          fi
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+          echo "Preview: $url" >>"$GITHUB_STEP_SUMMARY"

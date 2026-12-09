@@ -2,18 +2,20 @@
 # in the studio repo's `template/`, never here.
 #
 # Callers hold only triggers, concurrency, permissions and named secrets. The
-# job name `checks` is a contract: the ruleset requires `checks / pnpm check`.
+# job names `checks` and `preview` are a contract: the ruleset requires
+# `checks / pnpm check` and `preview / deploy and test`.
 
 name: pr
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review, closed]
 
-# One group per PR: a new push cancels the run on the old commit.
+# One group per PR: a new push cancels the run on the old commit. Closing the
+# PR runs in a group of its own that nothing cancels, so a destroy finishes.
 concurrency:
-  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}${{ github.event.action == 'closed' && '-destroy' || '' }}
+  cancel-in-progress: ${{ github.event.action != 'closed' }}
 
 permissions:
   contents: read
@@ -21,4 +23,19 @@ permissions:
 jobs:
   # No secrets.
   checks:
+    if: ${{ github.event.action != 'closed' }}
     uses: Reweavers/studio/.github/workflows/checks.yml@main
+
+  # The preview token only: deploys stage pr-<n> and tests it.
+  preview:
+    if: ${{ github.event.action != 'closed' }}
+    uses: Reweavers/studio/.github/workflows/preview.yml@main
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
+
+  # The preview token only: removes stage pr-<n>, merged or not.
+  destroy:
+    if: ${{ github.event.action == 'closed' }}
+    uses: Reweavers/studio/.github/workflows/destroy.yml@main
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
