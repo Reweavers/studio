@@ -157,6 +157,13 @@ JSON
   echo "Environments: preview; production, deployable from main only."
 }
 
+has_production_token() {
+  gh secret list -R "$1" --env production --json name --jq '.[].name' 2>/dev/null |
+    grep -x CLOUDFLARE_API_TOKEN >/dev/null
+}
+
+is_account_id() { [[ "$1" =~ ^[0-9a-f]{32}$ ]]; }
+
 # The production token: made by hand in the production account's dashboard,
 # trimmed to what the app uses, and stored in the repo's `production`
 # environment as CLOUDFLARE_API_TOKEN, beside the account's ID as the variable
@@ -164,8 +171,7 @@ JSON
 # scratch project has its own, like every project.
 apply_production_token() {
   local repo="$1" account="" token verify reply
-  if gh secret list -R "$repo" --env production --json name --jq '.[].name' |
-    grep -x CLOUDFLARE_API_TOKEN >/dev/null; then
+  if has_production_token "$repo"; then
     if [[ ! -t 0 ]]; then
       echo "Production token: stored already, kept."
       return
@@ -181,7 +187,7 @@ apply_production_token() {
   fi
 
   account="$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)"
-  until [[ "$account" =~ ^[0-9a-f]{32}$ ]]; do
+  until is_account_id "$account"; do
     read -r -p "The production account's ID (32 hex characters; in its dashboard, Cmd/Ctrl+K, 'Copy account ID'): " account
   done
 
@@ -192,8 +198,9 @@ Make $repo's production token by hand, in the production account:
   Account API tokens → Create Token → Custom token, named '${repo#*/}-production'.
   Give it only what the app uses, each on this account. The template's app uses
   Workers Scripts: Edit, Workers KV Storage: Edit, Account Settings: Read, and
-  Secrets Store: Read for the Alchemy state store. Add D1: Edit when the app
-  uses D1. A Durable Object needs nothing beyond Workers Scripts.
+  Secrets Store: Edit, where the Alchemy state store keeps its keys. Add D1:
+  Edit when the app uses D1. A Durable Object needs nothing beyond Workers
+  Scripts. If a deploy fails for want of a permission, add it and note which.
 TEXT
   read -r -s -p "Paste the token (hidden), then press Enter: " token
   echo
@@ -320,10 +327,9 @@ check_project() {
   else
     bad "no production environment"
   fi
-  gh secret list -R "$repo" --env production --json name --jq '.[].name' 2>/dev/null |
-    grep -x CLOUDFLARE_API_TOKEN >/dev/null && ok "production token: stored" ||
+  has_production_token "$repo" && ok "production token: stored" ||
     bad "no CLOUDFLARE_API_TOKEN secret in the production environment"
-  [[ "$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null)" =~ ^[0-9a-f]{32}$ ]] &&
+  is_account_id "$(gh variable get CLOUDFLARE_ACCOUNT_ID -R "$repo" --env production 2>/dev/null || true)" &&
     ok "production account: CLOUDFLARE_ACCOUNT_ID set" ||
     bad "no CLOUDFLARE_ACCOUNT_ID variable in the production environment"
 
