@@ -16,8 +16,11 @@ inputs:
     description: A studio app token that can comment on the PR or ticket (Pull requests or Issues write).
     required: true
   number:
-    description: The PR or ticket's number, in this repo.
+    description: The PR or ticket's number, in the repository below.
     required: true
+  repository:
+    description: The repo the PR or ticket is in, OWNER/REPO. A studio workflow working on a project names the project.
+    default: ${{ github.repository }}
   task:
     description: The task that failed, as the comment names it.
     required: true
@@ -35,6 +38,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.token }}
         NUMBER: ${{ inputs.number }}
+        REPOSITORY: ${{ inputs.repository }}
         TASK: ${{ inputs.task }}
         REASON: ${{ inputs.reason }}
         RETRY: ${{ inputs.retry }}
@@ -47,4 +51,4 @@ runs:
 
         Nothing retries it. $RETRY"
         jq -n --arg body "$body" '{body: $body}' |
-          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --input - --jq '"Failure comment: \(.html_url)"'
+          gh api -X POST "repos/$REPOSITORY/issues/$NUMBER/comments" --input - --jq '"Failure comment: \(.html_url)"'

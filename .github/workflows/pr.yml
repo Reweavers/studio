@@ -1,6 +1,7 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
-# prove the ratchet verdict and review's model-free scripts, and run the PR
-# branch's checks workflow against the project template.
+# prove the ratchet verdict, review's model-free scripts and the upgrade's
+# follow step, and run the PR branch's checks workflow against the project
+# template.
 # Nothing deploys from here.
 
 name: pr
@@ -64,6 +65,17 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/review-faults.sh
+
+  # The upgrade's follow step: each studio-owned file follows the template,
+  # the stamp moves, and nothing else changes. Seconds long, so on every PR.
+  upgrade-follow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/upgrade-faults.sh
 
   # The PR branch's copy, so a change to checks.yml is tested before projects
   # pick it up from main.

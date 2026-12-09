@@ -402,13 +402,7 @@ check_project() {
 }
 
 # Every project: repos in the organisation whose default branch has the stamp.
-projects() {
-  local name
-  for name in $(gh repo list "$ORG" --limit 500 --no-archived --json name --jq '.[].name'); do
-    gh api "repos/$ORG/$name/contents/$STAMP" >/dev/null 2>&1 && echo "$name"
-  done
-  return 0
-}
+projects() { "$studio_root/scripts/list-projects.sh" "$ORG"; }
 
 # ── Main ───────────────────────────────────────────────────────────────────
 

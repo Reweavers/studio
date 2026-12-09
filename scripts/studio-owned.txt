@@ -1,0 +1,20 @@
+# The studio-owned files: the files a project never changes. The caller
+# workflows, the baseline check configs and the stamp, as paths from the
+# project's root. Only the studio app changes them, in an upgrade or adoption
+# PR. Add a template file here when it becomes one of these.
+#
+# Two scripts read this list, so they can't disagree: ratchet-verdict.sh
+# fails any other PR that changes one, and upgrade-follow.sh brings a
+# project's copies up to template/. Every path but the stamp is the template's
+# file of the same path; one the template lacks is removed from projects.
+.github/workflows/pr.yml
+.github/workflows/comment.yml
+.github/workflows/main.yml
+.github/workflows/issues.yml
+.github/workflows/review.yml
+scripts/check.sh
+.oxfmtrc.json
+.oxlintrc.json
+.oxlintrc.effect.json
+tsconfig.json
+.github/studio-stamp.json
