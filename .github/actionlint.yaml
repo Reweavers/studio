@@ -1,0 +1,9 @@
+# actionlint's settings for the studio repo's workflows.
+paths:
+  # GitHub documents job.workflow_repository and job.workflow_sha, which give
+  # a reusable workflow its own repo and commit, but actionlint 1.7.12 doesn't
+  # know them and won't add them (rhysd/actionlint#757, closed as not
+  # planned). Only that error is ignored, and only in these files.
+  .github/workflows/review.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined in object type'

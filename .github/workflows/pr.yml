@@ -1,5 +1,5 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
-# prove the ratchet verdict, and run the PR branch's checks workflow against
+# prove the ratchet verdict and review's model-free scripts, and run the PR branch's checks workflow against
 # the project template.
 # Nothing deploys from here.
 
@@ -52,6 +52,18 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/ratchet-faults.sh
+
+  # Review's model-free halves: the report and conclusion the posting step
+  # makes from a findings file, and the diff the harness step reads. Seconds
+  # long, so on every PR.
+  review-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/review-faults.sh
 
   # The PR branch's copy, so a change to checks.yml is tested before projects
   # pick it up from main.

@@ -1,0 +1,50 @@
+# The failure comment every task's wiring posts as its final step when the
+# run fails: a studio app comment on the PR or ticket the run was working on,
+# with the run link, the reason and the hidden `<!-- studio:failure -->`
+# marker that the loose-ends task finds. There are no automatic retries: the
+# comment says how the human starts the run again.
+#
+# Model-free, and only for model-free text: the reason is the wiring's own.
+# Workflows use it from their checkout of the studio repo at their own
+# commit, so it always matches them.
+
+name: failure comment
+description: Post the studio's failure comment on a PR or ticket.
+
+inputs:
+  token:
+    description: A studio app token that can comment on the PR or ticket (Pull requests or Issues write).
+    required: true
+  number:
+    description: The PR or ticket's number, in this repo.
+    required: true
+  task:
+    description: The task that failed, as the comment names it.
+    required: true
+  reason:
+    description: Why it failed, in the wiring's own words.
+    required: true
+  retry:
+    description: How the human starts the run again.
+    default: Re-run the failed jobs from the run's page in Actions.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        NUMBER: ${{ inputs.number }}
+        TASK: ${{ inputs.task }}
+        REASON: ${{ inputs.reason }}
+        RETRY: ${{ inputs.retry }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+      run: |
+        body="<!-- studio:failure -->
+        **$TASK failed.** $REASON
+
+        Run: $RUN_URL
+
+        Nothing retries it. $RETRY"
+        jq -n --arg body "$body" '{body: $body}' |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --input - --jq '"Failure comment: \(.html_url)"'

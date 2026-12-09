@@ -6,8 +6,8 @@ Every secret and variable the studio keeps at the organisation level, all with v
 
 | Name | Holds | Used by |
 | --- | --- | --- |
-| `STUDIO_APP_PRIVATE_KEY` | The studio app's private key (PEM) | Every task that mints a studio app token |
-| `CLAUDE_CODE_OAUTH_TOKEN` | The one-year token from `claude setup-token` | Every task with a model |
+| `STUDIO_APP_PRIVATE_KEY` | The studio app's private key (PEM) | Every task that mints a studio app token: `pr.yml` passes it by name to its `review` job |
+| `CLAUDE_CODE_OAUTH_TOKEN` | The one-year token from `claude setup-token` | Every task with a model: `pr.yml` passes it by name to its `review` job |
 | `CLOUDFLARE_PREVIEW_API_TOKEN` | The preview account's account-owned API token | Preview deploys and destroys only: `pr.yml` passes it by name to its `preview` and `destroy` jobs |
 
 ## Variables
@@ -16,8 +16,8 @@ Every secret and variable the studio keeps at the organisation level, all with v
 | --- | --- | --- |
 | `STUDIO_APP_CLIENT_ID` | The studio app's Client ID (`client-id` input of `actions/create-github-app-token`) | Every task that mints a studio app token |
 | `CLAUDE_CODE_OAUTH_TOKEN_EXPIRES` | Expiry date of `CLAUDE_CODE_OAUTH_TOKEN`, as `YYYY-MM-DD` | The loose-ends task's "Renewals due" count, from 30 days before this date |
-| `STUDIO_HUMAN_LOGIN` | The human's GitHub login | The checks job's ratchet verdict: a PR the human opened may add to an exception list or add an exemption |
-| `STUDIO_APP_LOGIN` | The studio app's login as a PR author, `<app slug>[bot]` | The checks job's ratchet verdict: an adoption or upgrade PR the studio app opened may do the same, and change studio-owned files |
+| `STUDIO_HUMAN_LOGIN` | The human's GitHub login | The checks job's ratchet verdict: a PR the human opened may add to an exception list or add an exemption. The actor check of every task with a model |
+| `STUDIO_APP_LOGIN` | The studio app's login as a PR author, `<app slug>[bot]` | The checks job's ratchet verdict: an adoption or upgrade PR the studio app opened may do the same, and change studio-owned files. The actor check of every task with a model |
 | `CLOUDFLARE_PREVIEW_ACCOUNT_ID` | The preview account's ID, passed to Alchemy as `CLOUDFLARE_ACCOUNT_ID` | Preview deploys and destroys |
 
 ## Renewing the Claude token
