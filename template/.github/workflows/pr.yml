@@ -12,9 +12,10 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
 # One group per PR: a new push cancels the run on the old commit. Closing the
-# PR runs in a group of its own that nothing cancels, so a destroy finishes.
+# PR cancels nothing: its destroy waits for a running preview to finish, so a
+# late deploy can't leave the stage standing and no deploy stops half-written.
 concurrency:
-  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}${{ github.event.action == 'closed' && '-destroy' || '' }}
+  group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: ${{ github.event.action != 'closed' }}
 
 permissions:
