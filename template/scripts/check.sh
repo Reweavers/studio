@@ -29,13 +29,18 @@ trap 'rm -rf "$alchemy_home" "$output"' EXIT
 # name | files | command. `files` names the parser that reads, from the
 # command's output, the files a per-file gate fails on; a whole-project gate
 # has none. Warnings fail every gate that can emit them.
+# The unit gate names its coverage reporters here, not in vitest.config.ts,
+# which is the project's own file and no upgrade changes: the baseline checks
+# read json-summary, automated review reads lcovonly's coverage/lcov.info for
+# the lines a PR changes, and html and text are for people. On the command
+# line they replace any list in the config.
 checks=(
   "install||pnpm install --frozen-lockfile"
   "format|paths|pnpm exec oxfmt --list-different"
   "types|tsc|pnpm exec tsc --noEmit --pretty false"
   "lint|unix|pnpm exec oxlint --deny-warnings --format unix ."
   "effect|unix|pnpm exec effect-tsgo patch --no-typescript --oxlint >&2 && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings --format unix ."
-  "unit||pnpm exec vitest run --coverage"
+  "unit||pnpm exec vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=html --coverage.reporter=lcovonly"
   "worker||env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose"
 )
 
