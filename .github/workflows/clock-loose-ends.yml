@@ -1,0 +1,30 @@
+# The loose-ends task's clock: one of the studio's five, each in its own
+# small file holding only its triggers, so GitHub disabling one for
+# inactivity stops only that clock, and `scripts/wake.sh` restarts them.
+# The task itself is the reusable loose-ends.yml.
+#
+# It has no `schedule` line until its turn in the rollout: wiring step 5
+# switches it on, daily, as the first clock, through a studio PR that adds
+# only that line. Until then it runs by hand, from main.
+#
+# One concurrency group, with cancel-in-progress: a newer run's tally is as
+# good as the older one's, and two never edit the issue at once.
+
+name: loose ends clock
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.repository }}-loose-ends
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  loose-ends:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/loose-ends.yml
+    secrets:
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
