@@ -8,7 +8,9 @@
 # that gate, marked FAIL in its summary. A fault named `<gate>_<what>` is a
 # further fault for that gate. A fault with an `expected_gates_<fault>` names
 # the gates it fails instead, and none means `pnpm check` must pass: those
-# prove a gate spares what an exception list or exemption excuses.
+# prove a gate spares what an exception list or exemption excuses. A fault
+# with an `expected_files_<fault>` names files the run must leave non-empty,
+# as the clean run must leave the unit gate's coverage files.
 #
 # Usage: scripts/template-faults.sh [fault ...]   (default: every fault)
 
@@ -19,7 +21,8 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/template-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 faults=(install format types lint lint_correctness effect unit worker worker_remote
-  format_listed types_listed lint_listed lint_listed_other effect_listed unit_exempt)
+  format_listed types_listed lint_listed lint_listed_other effect_listed unit_exempt
+  unit_own_reporters)
 
 rsync -a --exclude node_modules --exclude .alchemy --exclude coverage \
   "$studio_root/template/" "$work/"
@@ -90,12 +93,23 @@ fault_unit_exempt() {
   mkdir -p checks/exemptions
   printf 'This project has no unit tests.\n' >checks/exemptions/unit.md
 }
+fault_unit_own_reporters() {
+  # A project's own coverage reporters in vitest.config.ts, which the unit
+  # gate's command-line reporters must replace.
+  sed -i.bak "s|^\( *\)// The reporters are set by.*|\1reporter: ['text'],|" vitest.config.ts
+}
 expected_gates_format_listed=
 expected_gates_types_listed=
 expected_gates_lint_listed=
 expected_gates_effect_listed=
 expected_gates_unit_exempt=
 expected_text_unit_exempt='EXEMPT  unit'
+expected_gates_unit_own_reporters=
+
+# The files the baseline checks and automated review read from the unit gate.
+coverage_files='coverage/coverage-summary.json coverage/lcov.info'
+expected_files_clean="$coverage_files"
+expected_files_unit_own_reporters="$coverage_files"
 
 # Text the log must contain, for faults whose gate could fail for other reasons.
 # Alchemy names the resource that needs the cloud, with CI set or not.
@@ -104,6 +118,18 @@ expected_text_worker_remote='These resources require Cloudflare credentials'
 reset() {
   git checkout -q -- .
   git clean -qfd
+  rm -rf coverage
+}
+
+# Checks that each of the files named is there and not empty.
+expect_files() {
+  local label="$1" file missing=""
+  for file in $2; do
+    [[ -s "$file" ]] || missing+=" $file"
+  done
+  [[ -z "$missing" ]] && return 0
+  echo "WRONG $label: the run left no${missing}"
+  return 1
 }
 
 # Runs `pnpm check`, then checks its exit code, that the FAIL lines in its
@@ -130,7 +156,9 @@ selected=("$@")
 [[ ${#selected[@]} -eq 0 ]] && selected=("${faults[@]}")
 
 result=0
+reset
 expect_check clean "" || result=1
+expect_files clean "$expected_files_clean" || result=1
 for fault in "${selected[@]}"; do
   reset
   "fault_$fault"
@@ -144,6 +172,8 @@ for fault in "${selected[@]}"; do
   expected="${fault%%_*}"
   declare -p "$gates_var" &>/dev/null && expected="${!gates_var}"
   expect_check "$fault" "$expected" "${!text_var:-}" || result=1
+  files_var="expected_files_$fault"
+  expect_files "$fault" "${!files_var:-}" || result=1
 done
 reset
 
