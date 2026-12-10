@@ -28,15 +28,16 @@
 # forge the studio's hidden markers.
 #
 # Usage:
-#   scripts/review-report.sh --findings FILE|--too-large LINES --limit N --standards DIR \
-#     --standards-url URL --code-url URL --report OUT
+#   scripts/review-report.sh (--findings FILE | --too-large LINES --limit N) \
+#     --standards DIR --standards-url URL --code-url URL --report OUT
 #
 # --code-url is the blob URL of the reviewed commit, without a trailing
 # slash. With --too-large LINES --limit N in place of --findings, the report
 # is only the note that the diff's LINES changed lines are over N, the limit
-# scripts/review-gate.sh printed, and too many to review well, under the hidden marker `<!-- studio:too-large -->`, and the conclusion is
-# neutral: nothing was reviewed. It writes the report
-# to OUT and prints, for $GITHUB_OUTPUT:
+# scripts/review-gate.sh printed, and too many to review well, under the
+# hidden marker `<!-- studio:too-large -->`, and the conclusion is neutral:
+# nothing was reviewed. It writes the report to OUT and prints, for
+# $GITHUB_OUTPUT:
 #   conclusion=success|failure|neutral
 #   title=<the check run's title>
 # A findings file it can't read exits 1 with the reasons, and writes no OUT.
@@ -62,7 +63,7 @@ while [[ $# -gt 0 ]]; do
   shift 2
 done
 [[ (-n "$findings" || -n "$too_large") && -n "$standards" && -n "$standards_url" && -n "$code_url" && -n "$report" ]] ||
-  die "usage: $0 --findings FILE|--too-large LINES --limit N --standards DIR --standards-url URL --code-url URL --report OUT"
+  die "usage: $0 (--findings FILE | --too-large LINES --limit N) --standards DIR --standards-url URL --code-url URL --report OUT"
 [[ -d "$standards" ]] || die "no standards folder at $standards"
 tmp="$report.tmp"
 
