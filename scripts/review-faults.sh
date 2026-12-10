@@ -6,9 +6,10 @@
 # - The posting step's report, scripts/review-report.sh: a findings file in,
 #   the review report and the `automated review` conclusion out. A case
 #   `allow_*` must conclude success; any other report case must conclude
-#   failure, or, for a findings file it refuses, exit non-zero; a case that
-#   sets $want must conclude that instead. Either way the output must
-#   contain the case's $expected, and must not contain its $unexpected.
+#   failure, or, for a findings file or arguments it refuses, exit non-zero;
+#   a case that sets $want must conclude that instead. Either way the
+#   output must contain the case's $expected, and must not contain its
+#   $unexpected.
 # - The diff the harness step reads, scripts/review-diff.sh: a case `diff_*`
 #   builds a PR in a scratch git repo, and the diff must hold every path in
 #   $kept and none in $dropped.
