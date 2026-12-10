@@ -2,11 +2,16 @@
 #
 # Waits until every workflow run for a commit has completed, then prints each
 # run's conclusion and exits 0 if all succeeded (or were skipped), 1 if any
-# didn't, 2 on timeout.
+# didn't, 2 on timeout. Under a failed run it prints its failed jobs' error
+# annotations: the ##[error] lines, so the cause shows without the log.
 #
-# It reads workflow runs, not check runs: GitHub can leave a finished job's
-# check run "in progress" for good, which hangs `gh pr checks --watch`, while
-# the run around it reports completed.
+# It reads workflow runs, not their jobs' check runs: GitHub can leave a
+# finished job's check run "in progress" for good, which hangs
+# `gh pr checks --watch`, while the run around it reports completed.
+#
+# It also waits for, prints and counts the commit's check runs that no
+# Actions job owns, such as `automated review`, which the review's post job
+# creates with the API, already completed. No workflow run reports those.
 #
 # A commit's runs start a few seconds apart, so it waits until it has seen the
 # same completed runs on two polls in a row. With no run after 2 minutes, it
@@ -23,18 +28,47 @@ fi
 repo="$1" timeout_minutes="${3:-30}"
 # The runs filter takes only a full SHA.
 sha="$(gh api "repos/$repo/commits/$2" -q .sha)"
-poll=15
+poll="${WAIT_FOR_RUNS_POLL:-15}"
 
+# One line per workflow run: id, status, conclusion, name, event, url.
 runs() {
   gh run list -R "$repo" --commit "$sha" -L 100 \
     --json databaseId,workflowName,event,status,conclusion,url \
     -q 'sort_by(.databaseId)[] | [.databaseId, .status, .conclusion, .workflowName, .event, .url] | @tsv'
 }
 
+# The same, for check runs no Actions job owns; the API's default filter
+# keeps only the latest of each name. Their event is the app that made them.
+other_checks() {
+  gh api "repos/$repo/commits/$sha/check-runs?per_page=100" \
+    -q '.check_runs | map(select(.app.slug != "github-actions")) | sort_by(.id)[]
+      | [.id, .status, (.conclusion // ""), .name, .app.slug, .html_url] | @tsv'
+}
+
+# A failed run's failed jobs and their failure annotations, indented. The
+# runner's "Process completed with exit code N." shows only when it is all
+# a job has.
+failed_jobs() {
+  local job name
+  gh run view "$1" -R "$repo" --json jobs \
+    -q '.jobs[] | select(.conclusion == "failure") | [.databaseId, .name] | @tsv' |
+    while IFS=$'\t' read -r job name; do
+      echo "    $name:"
+      gh api "repos/$repo/check-runs/$job/annotations" \
+        -q '[.[] | select(.annotation_level == "failure") | .message] | unique
+          | (map(select(test("^Process completed with exit code") | not)) | if length > 0 then . else null end) as $real
+          | ($real // .)[] | "      " + (split("\n")[0])'
+    done
+}
+
 started=$SECONDS
 previous=""
 while true; do
   current="$(runs || true)"
+  if [[ -n "$current" ]]; then
+    checks="$(other_checks || true)"
+    [[ -z "$checks" ]] || current+=$'\n'"$checks"
+  fi
   if [[ -n "$current" ]] && ! cut -f2 <<<"$current" | grep -qv '^completed$' &&
     [[ "$current" == "$previous" ]]; then
     break
@@ -54,11 +88,19 @@ while true; do
 done
 
 failed=0
-while IFS=$'\t' read -r _ _ conclusion workflow event url; do
-  printf '%-10s %s (%s)  %s\n' "$conclusion" "$workflow" "$event" "$url"
+while IFS=$'\t' read -r id _ conclusion name event url; do
+  printf '%-10s %s (%s)  %s\n' "$conclusion" "$name" "$event" "$url"
   case "$conclusion" in
     success | skipped | neutral) ;;
-    *) failed=1 ;;
+    *)
+      failed=1
+      # Only workflow runs have jobs; a check run's own failure is its title.
+      if [[ "$url" == */actions/runs/* ]]; then
+        failed_jobs "$id" || echo "    (could not read its jobs)"
+      else
+        gh api "repos/$repo/check-runs/$id" -q '.output.title // empty' | sed 's/^/    /' || true
+      fi
+      ;;
   esac
 done <<<"$current"
 exit $failed
