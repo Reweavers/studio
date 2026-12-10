@@ -1,0 +1,175 @@
+# The loose-ends task, reusable. Its clock, clock-loose-ends.yml, calls it
+# daily and on a dispatch by hand. Model-free, so it never reads
+# STUDIO_PAUSED: the task is exempt.
+#
+# It rewrites one pinned issue in the studio repo, labelled
+# `studio-loose-ends`, found by that label and created only if missing; a
+# closed one is reopened. The body opens with its refresh date and the
+# command that restarts the clocks, then a table of every loose end across
+# the studio repo and every project, and ends with a collapsed JSON block
+# for agents. On a Monday it posts one comment with the totals and their
+# change since last week, mentioning the human, unless every count is zero
+# or the studio app has already commented on the issue since Monday 00:00
+# UTC.
+#
+# - Gather (scripts/loose-ends-gather.sh): reads, with a studio app token
+#   narrowed to Issues, Pull requests, Actions, Contents, Metadata and
+#   Dependabot alerts read on every repo. The token's expiry date is the
+#   organisation variable CLAUDE_CODE_OAUTH_TOKEN_EXPIRES, which the `vars`
+#   context gives every repo: create-github-app-token has no input for the
+#   organisation's Variables permission, and none is needed.
+# - Tally (scripts/loose-ends-tally.sh): no token. Counts, and writes the
+#   body and the comment.
+# - Post: the only step with a token that writes, a second studio app token
+#   narrowed to Issues write on the studio repo only.
+#
+# A failed run has nowhere to comment: the issue's stale refresh date shows
+# it, and the next run counts it as a failed scheduled run.
+#
+# It receives the studio app's key, and nothing else: the clock passes it
+# by name. The clock holds the one concurrency group, with
+# cancel-in-progress, so two runs never edit the issue at once.
+
+name: loose ends
+
+on:
+  workflow_call:
+    secrets:
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY."
+        required: true
+
+permissions:
+  contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the tally an empty list.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  loose-ends:
+    name: loose ends
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ORG: ${{ github.repository_owner }}
+      REPO: ${{ github.repository }}
+      APP: ${{ vars.STUDIO_APP_LOGIN }}
+      LABEL: studio-loose-ends
+    steps:
+      # The studio's main with its history: the tally's scripts, and the
+      # commits each project's stamp is measured against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Read token
+        id: read
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-issues: read
+          permission-pull-requests: read
+          permission-actions: read
+          permission-contents: read
+          permission-metadata: read
+          permission-vulnerability-alerts: read
+
+      - name: Gather
+        env:
+          GH_TOKEN: ${{ steps.read.outputs.token }}
+        run: scripts/loose-ends-gather.sh --org "$ORG" --studio "${REPO#*/}" --studio-dir . >"$RUNNER_TEMP/found.json"
+
+      # The issue as it stands: its number, whether it is open and pinned,
+      # its body, which keeps last week's totals, and when the studio app
+      # last commented on it. The oldest labelled issue, if there are two.
+      - name: The issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ steps.read.outputs.token }}
+        run: |
+          echo "repo=${REPO#*/}" >>"$GITHUB_OUTPUT"
+          issue="$(gh api -X GET "repos/$REPO/issues" -f labels="$LABEL" -f state=all -f per_page=100 \
+            --jq '[.[] | select(.pull_request == null)] | sort_by(.number) | first // empty')"
+          touch "$RUNNER_TEMP/previous.md"
+          if [[ -z "$issue" ]]; then
+            echo "No issue labelled $LABEL yet: the post step creates it."
+            exit 0
+          fi
+          number="$(jq -r .number <<<"$issue")"
+          jq -r '.body // ""' <<<"$issue" >"$RUNNER_TEMP/previous.md"
+          commented="$(gh api --paginate "repos/$REPO/issues/$number/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"$APP\") | .created_at" | tail -n 1)"
+          {
+            echo "number=$number"
+            echo "state=$(jq -r .state <<<"$issue")"
+            echo "commented=$commented"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      # No token.
+      - name: Tally
+        id: tally
+        env:
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          EXPIRES: ${{ vars.CLAUDE_CODE_OAUTH_TOKEN_EXPIRES }}
+          COMMENTED: ${{ steps.issue.outputs.commented }}
+        run: |
+          scripts/loose-ends-tally.sh --found "$RUNNER_TEMP/found.json" --app "$APP" --human "$HUMAN" \
+            --expires "$EXPIRES" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --previous "$RUNNER_TEMP/previous.md" --app-commented "$COMMENTED" \
+            --body "$RUNNER_TEMP/body.md" --comment "$RUNNER_TEMP/comment.md" | tee -a "$GITHUB_OUTPUT"
+          sed '/^<details>/q' "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Write token
+        id: write
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          # A scheduled run's event carries no repository, so not
+          # github.event.repository.name.
+          repositories: ${{ steps.issue.outputs.repo }}
+          permission-issues: write
+
+      # The only step that writes: the issue, created only if missing,
+      # reopened and pinned if it isn't, then the Monday comment if due.
+      - name: Post
+        env:
+          GH_TOKEN: ${{ steps.write.outputs.token }}
+          NUMBER: ${{ steps.issue.outputs.number }}
+          STATE: ${{ steps.issue.outputs.state }}
+          COMMENT: ${{ steps.tally.outputs.comment }}
+        run: |
+          body="$RUNNER_TEMP/body.md"
+          if [[ -z "$NUMBER" ]]; then
+            url="$(gh issue create -R "$REPO" --title "Loose ends" --label "$LABEL" --body-file "$body")"
+            NUMBER="${url##*/}"
+            echo "Created the loose-ends issue: $url"
+          else
+            gh issue edit "$NUMBER" -R "$REPO" --body-file "$body" >/dev/null
+            if [[ "$STATE" != open ]]; then
+              gh issue reopen "$NUMBER" -R "$REPO"
+            fi
+            echo "Rewrote the loose-ends issue, #$NUMBER."
+          fi
+
+          # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+          issue="$(gh api graphql -f query='query($owner: String!, $name: String!, $number: Int!) {
+              repository(owner: $owner, name: $name) { issue(number: $number) { id isPinned } } }' \
+            -f owner="$ORG" -f name="${REPO#*/}" -F number="$NUMBER" --jq .data.repository.issue)"
+          if [[ "$(jq -r .isPinned <<<"$issue")" != true ]]; then
+            # shellcheck disable=SC2016
+            gh api graphql -f query='mutation($id: ID!) { pinIssue(input: {issueId: $id}) { issue { number } } }' \
+              -f id="$(jq -r .id <<<"$issue")" >/dev/null
+            echo "Pinned #$NUMBER."
+          fi
+
+          if [[ "$COMMENT" == yes ]]; then
+            gh issue comment "$NUMBER" -R "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+          fi
