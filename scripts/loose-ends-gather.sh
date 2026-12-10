@@ -11,14 +11,17 @@
 #   at most 100 of each;
 # - workflows: every workflow and its state, which shows one GitHub
 #   disabled for inactivity;
-# - scheduled_failures: scheduled runs that failed in the last 8 days, the
+# - scheduled_failures: scheduled runs that failed since 8 days ago, the
 #   tally keeping the last 7;
 # - alerts: open Dependabot alerts;
-# - projects only, issue_runs: its issues.yml runs queued or in progress,
+# - projects only, issue_runs: its issues.yml runs queued, waiting or in
+#   progress,
 #   the implementer's and explore's; and behind: null when no studio commit
-#   since its stamp's changed a studio-owned file in template/, or else the
-#   oldest such commit's time, or null for a stamp naming no commit on the
-#   studio's main.
+#   since its stamp's changed the template's callers, check configs or
+#   pinned set, or else the oldest such commit's time, or {since: null} for
+#   a stamp naming no commit on the studio's main. Measured from the stamp:
+#   until the upgrade's project leg carries the pinned set (#15), a project
+#   it has followed counts as caught up on that too.
 #
 # Usage: scripts/loose-ends-gather.sh --org ORG --studio REPO --studio-dir DIR
 #
@@ -44,10 +47,11 @@ done
   die "usage: loose-ends-gather.sh --org ORG --studio REPO --studio-dir DIR"
 
 here="$(cd "$(dirname "$0")" && pwd)"
-week_ago="$(jq -rn 'now - 8 * 86400 | todate[0:10]')"
+eight_days_ago="$(jq -rn 'now - 8 * 86400 | todate[0:10]')"
 
-# The studio-owned files, as template/ paths.
-owned=()
+# What a project follows, as template/ paths: the studio-owned files and the
+# pinned set.
+owned=(template/package.json template/pnpm-lock.yaml template/pnpm-workspace.yaml template/.node-version)
 while IFS= read -r path; do
   [[ -z "$path" || "$path" == '#'* ]] || owned+=("template/$path")
 done <"$here/studio-owned.txt"
@@ -83,7 +87,7 @@ repo() {
   workflows="$(gh api --paginate "repos/$org/$name/actions/workflows?per_page=100" \
     --jq '.workflows[] | {name, url: .html_url, state, path}' | jq -s .)"
   failures="$(gh api -X GET "repos/$org/$name/actions/runs" -f event=schedule -f status=failure \
-    -f created=">=$week_ago" -f per_page=100 \
+    -f created=">=$eight_days_ago" -f per_page=100 \
     --jq '[.workflow_runs[] | {url: .html_url, title: "\(.name) #\(.run_number)", created: .created_at}]')"
   alerts="$(gh api --paginate "repos/$org/$name/dependabot/alerts?state=open&per_page=100" \
     --jq '.[] | {url: .html_url, title: "\(.dependency.package.name): \(.security_advisory.summary)", created: .created_at}' | jq -s .)"
@@ -94,11 +98,13 @@ repo() {
         runs=$((runs + $(gh api "repos/$org/$name/actions/workflows/issues.yml/runs?status=$status&per_page=1" --jq .total_count)))
       done
     fi
-    stamp="$(gh api "repos/$org/$name/contents/.github/studio-stamp.json" -H 'Accept: application/vnd.github.raw+json' |
+    # A stamp gone since the project was listed reads as naming no commit.
+    stamp="$( (gh api "repos/$org/$name/contents/.github/studio-stamp.json" -H 'Accept: application/vnd.github.raw+json' || echo '{}') |
       jq -r '.commit // empty')"
     if [[ -n "$stamp" ]] && git -C "$studio_dir" merge-base --is-ancestor "$stamp" HEAD 2>/dev/null; then
-      since="$(TZ=UTC git -C "$studio_dir" log --reverse --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd \
-        "$stamp..HEAD" -- "${owned[@]}" | head -1)"
+      # The last line, the oldest: tail reads it all, so git never meets a closed pipe.
+      since="$(TZ=UTC git -C "$studio_dir" log --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd \
+        "$stamp..HEAD" -- "${owned[@]}" | tail -n 1)"
       [[ -z "$since" ]] || behind="$(jq -cn --arg since "$since" '{since: $since}')"
     else
       behind='{"since": null}'
