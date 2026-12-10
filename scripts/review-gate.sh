@@ -38,6 +38,7 @@
 #   decision=review|skip|too-large|checks-not-passed
 #   reason=<one line, for the run's log>
 #   changed=<the diff's changed lines>
+#   limit=<LIMIT, which the "too large" note states>
 
 set -euo pipefail
 
@@ -74,6 +75,7 @@ decide() {
   echo "decision=$1"
   echo "reason=$2"
   echo "changed=$changed"
+  echo "limit=$LIMIT"
   exit 0
 }
 

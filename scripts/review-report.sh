@@ -28,13 +28,13 @@
 # forge the studio's hidden markers.
 #
 # Usage:
-#   scripts/review-report.sh --findings FILE|--too-large LINES --standards DIR \
+#   scripts/review-report.sh --findings FILE|--too-large LINES --limit N --standards DIR \
 #     --standards-url URL --code-url URL --report OUT
 #
 # --code-url is the blob URL of the reviewed commit, without a trailing
-# slash. With --too-large LINES in place of --findings, the report is only
-# the note that the diff's LINES changed lines are too many to review well,
-# under the hidden marker `<!-- studio:too-large -->`, and the conclusion is
+# slash. With --too-large LINES --limit N in place of --findings, the report
+# is only the note that the diff's LINES changed lines are over N, the limit
+# scripts/review-gate.sh printed, and too many to review well, under the hidden marker `<!-- studio:too-large -->`, and the conclusion is
 # neutral: nothing was reviewed. It writes the report
 # to OUT and prints, for $GITHUB_OUTPUT:
 #   conclusion=success|failure|neutral
@@ -45,11 +45,12 @@ set -euo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
-findings="" too_large="" diff="" lcov="" standards="" standards_url="" code_url="" report=""
+findings="" too_large="" limit="" diff="" lcov="" standards="" standards_url="" code_url="" report=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --findings) findings="$2" ;;
     --too-large) too_large="$2" ;;
+    --limit) limit="$2" ;;
     --diff) diff="$2" ;;
     --lcov) lcov="$2" ;;
     --standards) standards="$2" ;;
@@ -61,7 +62,7 @@ while [[ $# -gt 0 ]]; do
   shift 2
 done
 [[ (-n "$findings" || -n "$too_large") && -n "$standards" && -n "$standards_url" && -n "$code_url" && -n "$report" ]] ||
-  die "usage: $0 --findings FILE|--too-large LINES --standards DIR --standards-url URL --code-url URL --report OUT"
+  die "usage: $0 --findings FILE|--too-large LINES --limit N --standards DIR --standards-url URL --code-url URL --report OUT"
 [[ -d "$standards" ]] || die "no standards folder at $standards"
 tmp="$report.tmp"
 
@@ -69,13 +70,20 @@ tmp="$report.tmp"
 
 if [[ -n "$too_large" ]]; then
   [[ "$too_large" =~ ^[0-9]+$ ]] || die "--too-large takes the diff's changed lines, not $too_large"
+  [[ -n "$limit" ]] || die "--too-large needs --limit, the gate's limit"
+  [[ "$limit" =~ ^[0-9]+$ ]] || die "--limit takes the gate's limit, not $limit"
+  # The limit with its thousands marked: 1500 reads 1,500.
+  shown="$limit"
+  while [[ "$shown" =~ ^([0-9]+)([0-9]{3})(,.*)?$ ]]; do
+    shown="${BASH_REMATCH[1]},${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  done
   {
     # The marker tells a note from a review (scripts/review-reports.sh); the
-    # model's text can't forge it. 1,500 is scripts/review-gate.sh's LIMIT.
+    # model's text can't forge it.
     echo "<!-- studio:too-large -->"
     echo "## Automated review"
     echo
-    echo "This PR changes $too_large lines, over the 1,500 one review covers well, so it was not reviewed."
+    echo "This PR changes $too_large lines, over the $shown one review covers well, so it was not reviewed."
     echo "Split it into smaller PRs: a push that brings this one under the limit gets a review."
   } >"$tmp"
   mv "$tmp" "$report"
