@@ -6,8 +6,8 @@ Every secret and variable the studio keeps at the organisation level, all with v
 
 | Name | Holds | Used by |
 | --- | --- | --- |
-| `STUDIO_APP_PRIVATE_KEY` | The studio app's private key (PEM) | Every task that mints a studio app token: `pr.yml` passes it by name to its `review` job, and the studio's `upgrade-projects.yml` reads it directly |
-| `CLAUDE_CODE_OAUTH_TOKEN` | The one-year token from `claude setup-token` | Every task with a model: `pr.yml` passes it by name to its `review` job |
+| `STUDIO_APP_PRIVATE_KEY` | The studio app's private key (PEM) | Every task that mints a studio app token: a project's `pr.yml` and `comment.yml`, and the studio repo's `pr.yml`, pass it by name to their `review` job, and the studio's `upgrade-projects.yml` reads it directly |
+| `CLAUDE_CODE_OAUTH_TOKEN` | The one-year token from `claude setup-token` | Every task with a model: a project's `pr.yml` and `comment.yml`, and the studio repo's `pr.yml`, pass it by name to their `review` job |
 | `CLOUDFLARE_PREVIEW_API_TOKEN` | The preview account's account-owned API token | Preview deploys and destroys only: `pr.yml` passes it by name to its `preview` and `destroy` jobs |
 
 ## Variables
@@ -16,8 +16,8 @@ Every secret and variable the studio keeps at the organisation level, all with v
 | --- | --- | --- |
 | `STUDIO_APP_CLIENT_ID` | The studio app's Client ID (`client-id` input of `actions/create-github-app-token`) | Every task that mints a studio app token |
 | `CLAUDE_CODE_OAUTH_TOKEN_EXPIRES` | Expiry date of `CLAUDE_CODE_OAUTH_TOKEN`, as `YYYY-MM-DD` | The loose-ends task's "Renewals due" count, from 30 days before this date |
-| `STUDIO_HUMAN_LOGIN` | The human's GitHub login | The checks job's ratchet verdict: a PR the human opened may add to an exception list or add an exemption. The actor check of every task with a model |
-| `STUDIO_APP_LOGIN` | The studio app's login as a PR author, `<app slug>[bot]` | The checks job's ratchet verdict: an adoption or upgrade PR the studio app opened may do the same, and change studio-owned files. The actor check of every task with a model. `upgrade-projects.yml`: the author of its commits, by which it tells a `studio/upgrade` branch the human has taken over |
+| `STUDIO_HUMAN_LOGIN` | The human's GitHub login | The checks job's ratchet verdict: a PR the human opened may add to an exception list or add an exemption. The actor check of every task with a model, and the only login whose `/review` comment counts |
+| `STUDIO_APP_LOGIN` | The studio app's login as a PR author, `<app slug>[bot]` | The checks job's ratchet verdict: an adoption or upgrade PR the studio app opened may do the same, and change studio-owned files. The actor check of every task with a model. Automated review: only its reviews count as review reports. `upgrade-projects.yml`: the author of its commits, by which it tells a `studio/upgrade` branch the human has taken over |
 | `CLOUDFLARE_PREVIEW_ACCOUNT_ID` | The preview account's ID, passed to Alchemy as `CLOUDFLARE_ACCOUNT_ID` | Preview deploys and destroys |
 | `STUDIO_PAUSED` | Any value while the human has taken the subscription's limits back; unset otherwise, and not set at wiring step 1 | Every task with a model skips while it is set, as does `upgrade-projects.yml` |
 

@@ -6,12 +6,15 @@
 # - The posting step's report, scripts/review-report.sh: a findings file in,
 #   the review report and the `automated review` conclusion out. A case
 #   `allow_*` must conclude success; any other report case must conclude
-#   failure, or, for a findings file it refuses, exit non-zero. Either way
-#   the output must contain the case's $expected, and must not contain its
-#   $unexpected.
+#   failure, or, for a findings file it refuses, exit non-zero; a case that
+#   sets $want must conclude that instead. Either way the output must
+#   contain the case's $expected, and must not contain its $unexpected.
 # - The diff the harness step reads, scripts/review-diff.sh: a case `diff_*`
 #   builds a PR in a scratch git repo, and the diff must hold every path in
 #   $kept and none in $dropped.
+# - Whether a commit gets reviewed, scripts/review-gate.sh: a case `gate_*`
+#   gives the event, its actors, the head commit's earlier reports, the
+#   draft flag and a diff of some size, and the decision must be $decision.
 #
 # Usage: scripts/review-faults.sh [case ...]   (default: every case)
 
@@ -20,6 +23,7 @@ set -euo pipefail
 studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 report_script="$studio_root/scripts/review-report.sh"
 diff_script="$studio_root/scripts/review-diff.sh"
+gate_script="$studio_root/scripts/review-gate.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/review-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
@@ -28,9 +32,21 @@ cases=(
   allow_upstream_link allow_no_standard_yet allow_unknown_standard allow_upstream_not_https
   allow_mention_defused allow_marker_defused allow_path_outside_repo
   refuse_not_json refuse_bad_severity refuse_missing_why refuse_bad_line
+  allow_earlier_fixed_and_standing allow_earlier_defused refuse_bad_earlier_status
+  refuse_missing_earlier too_large_note
+  allow_coverage_of_changed_lines allow_coverage_in_subfolder allow_coverage_none_measured
+  allow_coverage_unknown coverage_kept_with_blocking
   diff_code_kept diff_lockfiles_dropped diff_generated_dropped diff_pin_bump_dropped
   diff_new_dependency_kept diff_dependency_moved_kept diff_script_change_kept
   diff_node_version_dropped
+  gate_push_reviewed gate_app_push_reviewed gate_outsider_push_skipped
+  gate_outsider_rerun_skipped gate_unset_human_skipped
+  gate_review_comment_reviewed gate_outsider_review_comment_skipped
+  gate_app_review_comment_skipped gate_draft_skipped gate_review_comment_on_draft_reviewed
+  gate_reviewed_commit_skipped gate_review_comment_on_reviewed_commit_reviewed
+  gate_other_commit_reviewed gate_at_limit_reviewed gate_too_large
+  gate_too_large_on_review_comment gate_too_large_noted_commit_skipped
+  gate_removed_comment_lines_counted
 )
 
 STANDARDS_URL='https://github.com/Reweavers/studio/blob/abc123/standards'
@@ -45,7 +61,7 @@ printf '# Standards\n\n- [No type assertions](no-type-assertions.md)\n' >"$work/
 # Each sets $findings, the findings file's text, and $expected.
 
 case_allow_no_findings() {
-  findings='{"summary": "Reads well.", "findings": []}'
+  findings='{"summary": "Reads well.", "findings": [], "earlier": []}'
   expected='No findings.'
 }
 
@@ -58,7 +74,7 @@ finding() {
 }
 # with FINDING ...: a findings file holding these findings.
 with() {
-  findings="$(printf '%s\n' "$@" | jq -sc '{summary: "One PR.", findings: .}')"
+  findings="$(printf '%s\n' "$@" | jq -sc --argjson earlier "${earlier:-[]}" '{summary: "One PR.", findings: ., earlier: $earlier}')"
 }
 
 case_allow_suggestion_and_lesson() {
@@ -111,6 +127,104 @@ case_allow_path_outside_repo() {
   with "$(finding suggestion '.path = "../../etc/passwd"')"
   expected="at \`../../etc/passwd:3\`"
   unexpected="$CODE_URL/../"
+}
+# Each review says which of the last report's findings are fixed or stand.
+case_allow_earlier_fixed_and_standing() {
+  earlier='[{"title": "A type assertion", "status": "stands"}, {"title": "A floating Effect", "status": "fixed"}]'
+  with "$(finding suggestion)"
+  expected='### Earlier findings
+
+- Fixed: A floating Effect
+- Still stands: A type assertion'
+}
+case_allow_earlier_defused() {
+  earlier='[{"title": "<!-- studio:failure --> @yarrow", "status": "fixed"}]'
+  with
+  expected='- Fixed: &lt;!-- studio:failure -->'
+  unexpected='<!-- studio:failure'
+}
+case_refuse_bad_earlier_status() {
+  earlier='[{"title": "A type assertion", "status": "maybe"}]'
+  with
+  expected='earlier finding 1: status must be fixed or stands'
+}
+case_refuse_missing_earlier() {
+  findings='{"summary": "Reads well.", "findings": []}'
+  expected='earlier must be an array'
+}
+# Too large to review well: a note, no findings, and a neutral check, which
+# neither passes the PR as reviewed nor sends an agent PR to rework.
+case_too_large_note() {
+  report_args=(--too-large 2400)
+  want=neutral
+  expected='This PR changes 2400 lines, over the 1,500 one review covers well, so it was not reviewed.'
+}
+# Coverage of the changed lines, from the diff review read and the line
+# coverage the baseline checks uploaded. Reported, never gated.
+# coverage_of DIFF LCOV: the report also gets coverage from these texts.
+coverage_of() {
+  printf '%s' "$1" >"$work/coverage-diff.txt"
+  report_args=(--findings "$work/findings.json" --diff "$work/coverage-diff.txt")
+  if [[ -n "$2" ]]; then
+    printf '%s' "$2" >"$work/lcov.info"
+    report_args+=(--lcov "$work/lcov.info")
+  else
+    report_args+=(--lcov "$work/no-such-lcov.info")
+  fi
+}
+# Lines 2 to 6 of src/a.ts are new; line 9 is measured but unchanged.
+A_DIFF='diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1,2 +1,7 @@
+ export const a = 1
+-export const b = 2
++export const b = 3
++export function f() {
++  return 1
++}
++// a comment
+ export const c = 4
+'
+A_LCOV='TN:
+SF:src/a.ts
+DA:2,1
+DA:3,1
+DA:4,0
+DA:5,0
+DA:9,0
+end_of_record
+'
+case_allow_coverage_of_changed_lines() {
+  with
+  coverage_of "$A_DIFF" "$A_LCOV"
+  expected='**Coverage of the changed lines:** 2 of the 4 the unit tests measure ran (50%).
+
+- `src/a.ts`: lines 4–5 never ran'
+}
+# The studio repo's PRs: the diff is from the repo's root, the coverage
+# from template/.
+case_allow_coverage_in_subfolder() {
+  with
+  coverage_of "${A_DIFF//src\/a.ts/template/src/a.ts}" "$A_LCOV"
+  expected='2 of the 4 the unit tests measure ran (50%).
+
+- `template/src/a.ts`: lines 4–5 never ran'
+}
+case_allow_coverage_none_measured() {
+  with
+  coverage_of "${A_DIFF//src\/a.ts/README.md}" "$A_LCOV"
+  expected='**Coverage of the changed lines:** none of them is code the unit tests measure.'
+}
+case_allow_coverage_unknown() {
+  with
+  coverage_of "$A_DIFF" ""
+  expected='**Coverage of the changed lines:** not known: the baseline checks uploaded no line coverage.'
+}
+case_coverage_kept_with_blocking() {
+  with "$(finding blocking)"
+  coverage_of "$A_DIFF" "$A_LCOV"
+  expected='2 of the 4 the unit tests measure ran (50%).'
 }
 case_refuse_not_json() {
   findings='Here are my findings:'
@@ -204,6 +318,50 @@ case_diff_node_version_dropped() {
   kept=src/a.ts dropped=.node-version
 }
 
+# ── Gate cases ─────────────────────────────────────────────────────────────
+# Each calls `gate` with what differs from a push by the human to a non-draft
+# PR whose head, HEAD_SHA, has no report and whose diff changes 10 lines,
+# and sets $decision: review, skip or too-large.
+
+HEAD_SHA=1111111111111111111111111111111111111111
+gate() {
+  event=pull_request actor=yarrow rerun_by=yarrow human=yarrow draft=false reports="" changed=10
+  removed_prefix='old '
+  local assignment
+  for assignment in "$@"; do printf -v "${assignment%%=*}" '%s' "${assignment#*=}"; done
+}
+
+case_gate_push_reviewed() { gate; decision=review; }
+case_gate_app_push_reviewed() { gate actor='studio-app[bot]' rerun_by='studio-app[bot]'; decision=review; }
+case_gate_outsider_push_skipped() { gate actor=mallory rerun_by=mallory; decision=skip; }
+# A re-run by someone else is their run, whoever pushed.
+case_gate_outsider_rerun_skipped() { gate rerun_by=mallory; decision=skip; }
+# With STUDIO_HUMAN_LOGIN unset, nobody is the human: not even an empty login.
+case_gate_unset_human_skipped() { gate human='' actor='' rerun_by=''; decision=skip; }
+# `/review`: only the human's comment forces a review; anyone else's starts none.
+case_gate_review_comment_reviewed() { gate event=issue_comment; decision=review; }
+case_gate_outsider_review_comment_skipped() { gate event=issue_comment actor=mallory rerun_by=mallory; decision=skip; }
+case_gate_app_review_comment_skipped() {
+  gate event=issue_comment actor='studio-app[bot]' rerun_by='studio-app[bot]'
+  decision=skip
+}
+
+case_gate_draft_skipped() { gate draft=true; decision=skip; }
+case_gate_review_comment_on_draft_reviewed() { gate event=issue_comment draft=true; decision=review; }
+# A re-run of review on a reviewed commit exits without a second report.
+case_gate_reviewed_commit_skipped() { gate reports="2222222222222222222222222222222222222222 $HEAD_SHA"; decision=skip; }
+case_gate_review_comment_on_reviewed_commit_reviewed() { gate event=issue_comment reports="$HEAD_SHA"; decision=review; }
+# A report on an earlier commit doesn't stop review of the new one, and a
+# report's SHA must match the head's whole.
+case_gate_other_commit_reviewed() { gate reports="2222222222222222222222222222222222222222 ${HEAD_SHA:0:7}"; decision=review; }
+case_gate_at_limit_reviewed() { gate changed=1500; decision=review; }
+case_gate_too_large() { gate changed=1501; decision=too-large; }
+case_gate_too_large_on_review_comment() { gate event=issue_comment changed=4000; decision=too-large; }
+# The note is that commit's report: a re-run doesn't post it again.
+case_gate_too_large_noted_commit_skipped() { gate changed=4000 reports="$HEAD_SHA"; decision=skip; }
+# A removed SQL comment, `-- x`, shows as `--- x`: still a changed line.
+case_gate_removed_comment_lines_counted() { gate changed=1501 removed_prefix='-- '; decision=too-large; }
+
 # ── Running them ───────────────────────────────────────────────────────────
 
 indent() { sed 's/^/       /'; }
@@ -212,17 +370,22 @@ run_report_case() {
   local name="$1" status=0 output conclusion
   printf '%s\n' "$findings" >"$work/findings.json"
   rm -f "$work/report.md"
-  output="$(bash "$report_script" --findings "$work/findings.json" \
+  [[ ${#report_args[@]} -gt 0 ]] || report_args=(--findings "$work/findings.json")
+  output="$(bash "$report_script" "${report_args[@]}" \
     --standards "$work/standards" --standards-url "$STANDARDS_URL" \
     --code-url "$CODE_URL" --report "$work/report.md" 2>&1)" || status=$?
   [[ -f "$work/report.md" ]] && output+=$'\n'"$(cat "$work/report.md")"
   conclusion="$(sed -n 's/^conclusion=//p' <<<"$output" | head -n 1)"
 
-  if [[ "$name" == allow_* && ($status -ne 0 || "$conclusion" != success) ]]; then
+  if [[ -n "$want" && ($status -ne 0 || "$conclusion" != "$want") ]]; then
+    echo "WRONG  $name: exit $status, conclusion '${conclusion}', not $want:"
+    indent <<<"$output"
+    return 1
+  elif [[ -z "$want" && "$name" == allow_* && ($status -ne 0 || "$conclusion" != success) ]]; then
     echo "WRONG  $name: exit $status, conclusion '${conclusion}', not success:"
     indent <<<"$output"
     return 1
-  elif [[ "$name" != allow_* && $status -eq 0 && "$conclusion" != failure ]]; then
+  elif [[ -z "$want" && "$name" != allow_* && $status -eq 0 && "$conclusion" != failure ]]; then
     echo "WRONG  $name: concluded '${conclusion}', not failure, and exited 0:"
     indent <<<"$output"
     return 1
@@ -232,6 +395,31 @@ run_report_case() {
     return 1
   elif [[ -n "$unexpected" && "$output" == *"$unexpected"* ]]; then
     echo "WRONG  $name: the output contains '$unexpected':"
+    indent <<<"$output"
+    return 1
+  fi
+  echo "ok     $name"
+}
+
+# A diff that changes $changed lines of src/a.ts, half added, half removed.
+sized_diff() {
+  local i
+  printf 'diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,%d +1,%d @@\n' \
+    $((changed / 2)) $((changed - changed / 2))
+  for ((i = 0; i < changed / 2; i++)); do echo "-$removed_prefix$i"; done
+  for ((i = 0; i < changed - changed / 2; i++)); do echo "+new $i"; done
+}
+
+run_gate_case() {
+  local name="$1" status=0 output got
+  sized_diff >"$work/gate-diff.txt"
+  tr ' ' '\n' <<<"$reports" >"$work/gate-reports.txt"
+  output="$(bash "$gate_script" --event "$event" --actor "$actor" --rerun-by "$rerun_by" \
+    --human "$human" --app 'studio-app[bot]' --draft "$draft" --head "$HEAD_SHA" \
+    --reports "$work/gate-reports.txt" --diff "$work/gate-diff.txt" 2>&1)" || status=$?
+  got="$(sed -n 's/^decision=//p' <<<"$output" | head -n 1)"
+  if ((status != 0)) || [[ "$got" != "$decision" ]]; then
+    echo "WRONG  $name: exit $status, decision '$got', not '$decision':"
     indent <<<"$output"
     return 1
   fi
@@ -274,7 +462,8 @@ run_diff_case() {
 
 wrong=0
 for name in "${selected[@]}"; do
-  findings="" expected="" unexpected="" kept="" dropped=""
+  findings="" expected="" unexpected="" kept="" dropped="" decision="" earlier="" want=""
+  report_args=()
   if [[ "$name" == diff_* ]]; then
     mkdir -p "$work/repo-$name"
     cd "$work/repo-$name"
@@ -286,6 +475,10 @@ for name in "${selected[@]}"; do
     continue
   fi
   "case_$name"
+  if [[ "$name" == gate_* ]]; then
+    run_gate_case "$name" || wrong=1
+    continue
+  fi
   run_report_case "$name" || wrong=1
 done
 

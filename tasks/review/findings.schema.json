@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["summary", "findings"],
+  "required": ["summary", "findings", "earlier"],
   "properties": {
     "summary": {
       "type": "string",
@@ -21,6 +21,19 @@
           "line": { "type": ["integer", "null"], "minimum": 1, "description": "The line in the version of the file at the head of the PR, or null." },
           "standard": { "type": ["string", "null"], "description": "The file name of the standard it rests on, as in .studio/standards/, such as no-type-assertions.md; or null." },
           "upstream": { "type": ["string", "null"], "description": "When no standard covers it: the https URL of the upstream doc it rests on; or null." }
+        }
+      }
+    },
+    "earlier": {
+      "type": "array",
+      "description": "Each finding of the last review report, in .review/earlier.md: fixed, or still standing. Empty when there is none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "status"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "description": "The earlier finding, by its title in that report." },
+          "status": { "enum": ["fixed", "stands"] }
         }
       }
     }
