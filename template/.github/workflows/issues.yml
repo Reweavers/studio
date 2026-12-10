@@ -27,13 +27,18 @@ on:
 
 # One implementer group per project, never cancelled: a run always finishes
 # and releases its claim, and GitHub keeps only the newest waiting run,
-# which takes the oldest labelled issue as any other would. Every other
-# event gets a group of its own and touches nothing.
+# which takes the oldest labelled issue as any other would. The actor check
+# is in the group too, so nobody else's event replaces a waiting run. Every
+# other event gets a group of its own and touches nothing; the implementer's
+# pick checks the actors again, and whoever re-ran a run.
 concurrency:
   group: >-
     ${{ (github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
+        && github.actor == vars.STUDIO_HUMAN_LOGIN
       || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
-      || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer')
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
       && format('{0}-implementer', github.repository)
       || format('{0}-issues-{1}', github.repository, github.run_id) }}
   cancel-in-progress: false
@@ -48,8 +53,11 @@ jobs:
   implementer:
     if: >-
       github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
+        && github.actor == vars.STUDIO_HUMAN_LOGIN
       || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
     uses: Reweavers/studio/.github/workflows/implementer.yml@main
     permissions:
       contents: read
