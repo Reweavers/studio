@@ -204,8 +204,9 @@ jq -r --argjson titles "$titles" --arg standards_url "$standards_url" --arg code
 # The lines the diff adds or changes, at the reviewed commit, against the
 # lcov the unit gate wrote. The baseline checks ran on the PR's merge commit,
 # so a file its base changed too can be a few lines off. A diff path matches
-# a coverage path when one ends with the other: coverage is from the
-# project's root, which in the studio repo is template/.
+# the same coverage path, or else the longest one that ends with it or that
+# it ends with: coverage is from the project's root, which in the studio
+# repo is template/.
 
 if [[ -n "$diff" ]]; then
   [[ -f "$diff" ]] || die "no diff at $diff"
@@ -231,9 +232,13 @@ if [[ -n "$diff" ]]; then
       END {
         for (key in added) {
           split(key, k, SUBSEP)
+          # The exact path, or else the longest that one path ends with.
           match_path = ""
-          for (sf in files)
-            if (sf == k[1] || substr(k[1], length(k[1]) - length(sf)) == "/" sf || substr(sf, length(sf) - length(k[1])) == "/" k[1]) match_path = sf
+          if (k[1] in files) match_path = k[1]
+          else
+            for (sf in files)
+              if ((substr(k[1], length(k[1]) - length(sf)) == "/" sf || substr(sf, length(sf) - length(k[1])) == "/" k[1]) &&
+                  length(sf) > length(match_path)) match_path = sf
           if (match_path == "" || !((match_path SUBSEP k[2]) in hits)) continue
           measured++
           if (hits[match_path SUBSEP k[2]] + 0 > 0) ran++
