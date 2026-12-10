@@ -225,7 +225,7 @@ jobs:
           gh api "repos/$REPO/issues/$ISSUE" >"$RUNNER_TEMP/issue.json"
           gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" --jq '.[]' | jq -s . >"$RUNNER_TEMP/comments.json"
           jq -r --slurpfile comments "$RUNNER_TEMP/comments.json" --arg human "$HUMAN" --arg app "$APP" '
-            def lower: ascii_downcase;
+            def lower: ascii_downcase | sub("\\[bot\\]$"; "");
             "# Ticket #\(.number): \(.title)\n\n\(.body // "(no description)")\n",
             ($comments[0][]
               | select(($human != "" and (.user.login | lower) == ($human | lower))
@@ -347,7 +347,8 @@ jobs:
           fi
           workflows="$(git diff --cached --name-only "$BASE" -- .github/workflows)"
           if [[ -n "$workflows" ]]; then
-            echo "refused=The model changed a workflow, which no model may: ${workflows//$'\n'/, }." >>"$GITHUB_OUTPUT"
+            # The names are the model's: the failure comment gets a count.
+            echo "refused=The model changed $(wc -l <<<"$workflows" | tr -d ' ') workflow files, which no model may; the run's log names them." >>"$GITHUB_OUTPUT"
             echo "::error::The model changed a workflow, which no model may: ${workflows//$'\n'/, }."
             exit 1
           fi
@@ -449,6 +450,13 @@ jobs:
           number="$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [[ -n "$number" ]]; then
             gh pr edit "$number" -R "$REPO" --title "$TITLE" --body-file "$RUNNER_TEMP/text.md"
+            if [[ "$DRAFT" == true ]]; then
+              gh pr ready "$number" -R "$REPO" --undo || true
+              gh pr edit "$number" -R "$REPO" --add-label ready-for-human
+            else
+              gh pr ready "$number" -R "$REPO" || true
+              gh pr edit "$number" -R "$REPO" --remove-label ready-for-human
+            fi
             echo "PR #$number updated." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             draft=()
