@@ -11,7 +11,7 @@ Assembled 2026-11-20 from the resolved tickets of the *Software studio setup* ma
 
 | Slot | Product | How it is used |
 | --- | --- | --- |
-| Ticket tracker | GitHub Issues | Each project's issues, plus the studio repo's own issue for the loose-ends issue. Labels are the queues. |
+| Ticket tracker | GitHub Issues | Each project's issues, plus the loose-ends issue in the studio repo. Labels are the queues. |
 | Ticket source | The human | See [Ticket sources](#ticket-sources). A feedback button is out of scope. |
 | Git host | GitHub | A free organisation owns every repo. Repos are public with "Collaborators only" on issues and PRs. |
 | Orchestrator | GitHub Actions | Each task's wiring is a workflow file in a repo. Nothing lives in a vendor's account. |
