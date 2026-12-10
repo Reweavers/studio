@@ -28,9 +28,6 @@ jobs:
   checks:
     if: ${{ github.event.action != 'closed' }}
     uses: Reweavers/studio/.github/workflows/checks.yml@main
-    permissions:
-      contents: read
-      pull-requests: read
 
   # Automated review, once the checks pass: a red commit gets no review, and
   # nor does a draft. The OAuth token and the studio app's key only. Its own
