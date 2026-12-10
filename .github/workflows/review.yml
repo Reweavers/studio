@@ -25,14 +25,15 @@
 #   pushes or posts.
 # - `post`: model-free, skipped if the run was cancelled or the gate said
 #   skip. It mints a 1-hour studio app token narrowed to Contents read and
-#   Pull requests and Checks write, posts one review report, with coverage
-#   of the changed lines from the baseline checks' `coverage` artifact, and
-#   sets the check run `automated review`: failed if any finding is
-#   blocking, neutral for the "too large" note. That check is not required.
-#   On a failure anywhere in the run, it posts a studio app comment on the
-#   PR with the run link, the reason and the hidden `<!-- studio:failure -->`
-#   marker. There are no automatic retries: the human re-runs it in Actions,
-#   or comments `/review`.
+#   Pull requests and Checks write, sets the check run `automated review`:
+#   failed if any finding is blocking, neutral for the "too large" note,
+#   and then posts one review report, with coverage of the changed lines
+#   from the baseline checks' `coverage` artifact. That check is not
+#   required. On a failure anywhere in the run, it posts a studio app
+#   comment on the PR with the run link, the reason and the hidden
+#   `<!-- studio:failure -->` marker, unless the PR has moved on from the
+#   head the run read. There are no automatic retries: the human re-runs it
+#   in Actions, or comments `/review`.
 #
 # One report per commit: each report, or "too large" note, opens with the
 # hidden marker `<!-- studio:review-report <head SHA> -->`, and only the
@@ -196,6 +197,7 @@ jobs:
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
       changed: ${{ steps.gate.outputs.changed }}
+      limit: ${{ steps.gate.outputs.limit }}
     steps:
       # The PR's head commit, which the report's line links point at, with
       # the history back to where it left its base.
@@ -422,9 +424,10 @@ jobs:
           STUDIO: ${{ job.workflow_repository }}
           STUDIO_SHA: ${{ job.workflow_sha }}
           CHANGED: ${{ needs.harness.outputs.changed }}
+          LIMIT: ${{ needs.harness.outputs.limit }}
         run: |
           if [[ "$DECISION" == too-large ]]; then
-            what=(--too-large "$CHANGED")
+            what=(--too-large "$CHANGED" --limit "$LIMIT")
           else
             what=(--findings "$RUNNER_TEMP/findings/findings.json"
               --diff "$RUNNER_TEMP/findings/diff.txt" --lcov "$RUNNER_TEMP/coverage/lcov.info")
@@ -436,25 +439,35 @@ jobs:
             --report "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
 
       # Just before posting, two things can have changed. A push since the
-      # head job read the head makes this report stale: a push cancels
-      # pr.yml's own run, but a `/review` run, in a group of its own, ends
-      # here instead, and the push's run reviews the new head. And a
-      # `/review` may have posted a report on this head meanwhile: then a
-      # run that wasn't forced posts none, so each commit keeps one report
-      # unless the human asked for another.
-      - name: Still the head, and still unreported?
-        id: current
-        if: ${{ needs.harness.result == 'success' && (needs.harness.outputs.decision == 'review' || needs.harness.outputs.decision == 'too-large') }}
+      # head job read the head makes this run stale: a push cancels pr.yml's
+      # own run, but a `/review` run, in a group of its own, ends here
+      # instead, and the push's run reviews the new head. It posts neither a
+      # report nor a failure comment, so this step runs after a failure too;
+      # a run whose head job failed knows no head, and still comments.
+      - name: Has the PR moved on?
+        id: moved
+        if: ${{ !cancelled() && needs.head.result == 'success' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           now="$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
           if [[ "$now" != "$HEAD_SHA" ]]; then
             echo "The PR moved on from $HEAD_SHA to $now: nothing is posted, and the new head's run reviews it."
-            echo "post=false" >>"$GITHUB_OUTPUT"
-            exit 0
+            echo "moved=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "moved=false" >>"$GITHUB_OUTPUT"
           fi
+
+      # And a `/review` may have posted a report on this head meanwhile: then
+      # a run that wasn't forced posts none, so each commit keeps one report
+      # unless the human asked for another.
+      - name: Still unreported?
+        id: current
+        if: ${{ needs.harness.result == 'success' && (needs.harness.outputs.decision == 'review' || needs.harness.outputs.decision == 'too-large') && steps.moved.outputs.moved == 'false' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
           if [[ "$GITHUB_EVENT_NAME" != issue_comment ]]; then
             gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]' | jq -s . >"$RUNNER_TEMP/reviews.json"
             bash .studio/scripts/review-reports.sh --reviews "$RUNNER_TEMP/reviews.json" --app "$APP" \
@@ -467,8 +480,11 @@ jobs:
           fi
           echo "post=true" >>"$GITHUB_OUTPUT"
 
-      # One review report, as a comment review on the PR's head commit, then
-      # the check run. The marker names the commit it reviewed.
+      # The check run, then one review report, as a comment review on the
+      # PR's head commit; the marker names the commit it reviewed. In that
+      # order, a run cancelled between the two, as a second `/review` cancels
+      # the first, leaves a check without a report, which the forced run
+      # adds, never a report without its check.
       - name: Post
         if: ${{ steps.current.outputs.post == 'true' }}
         env:
@@ -477,18 +493,21 @@ jobs:
           TITLE: ${{ steps.report.outputs.title }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          body="<!-- studio:review-report $HEAD_SHA -->"$'\n'"$(cat "$RUNNER_TEMP/report.md")"
-          jq -n --arg body "$body" --arg sha "$HEAD_SHA" \
-            '{commit_id: $sha, event: "COMMENT", body: $body}' |
-            gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input - --jq '"Review report: \(.html_url)"'
           jq -n --arg sha "$HEAD_SHA" --arg conclusion "$CONCLUSION" --arg title "$TITLE" \
             --rawfile summary "$RUNNER_TEMP/report.md" --arg url "$RUN_URL" \
             '{name: "automated review", head_sha: $sha, status: "completed", conclusion: $conclusion,
               details_url: $url, output: {title: $title, summary: $summary}}' |
             gh api -X POST "repos/$REPO/check-runs" --input - --jq '"automated review: \(.conclusion), \(.html_url)"'
+          body="<!-- studio:review-report $HEAD_SHA -->"$'\n'"$(cat "$RUNNER_TEMP/report.md")"
+          jq -n --arg body "$body" --arg sha "$HEAD_SHA" \
+            '{commit_id: $sha, event: "COMMENT", body: $body}' |
+            gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input - --jq '"Review report: \(.html_url)"'
 
+      # None for a head the PR has moved past: its result would be dropped.
       - name: Failure comment
-        if: ${{ failure() || needs.harness.result != 'success' || needs.harness.outputs.decision == 'checks-not-passed' }}
+        if: >-
+          ${{ (failure() || needs.harness.result != 'success' || needs.harness.outputs.decision == 'checks-not-passed')
+            && steps.moved.outputs.moved != 'true' }}
         uses: ./.studio/.github/actions/failure-comment
         with:
           token: ${{ steps.token.outputs.token }}

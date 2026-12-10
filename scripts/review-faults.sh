@@ -14,7 +14,8 @@
 #   $kept and none in $dropped.
 # - Whether a commit gets reviewed, scripts/review-gate.sh: a case `gate_*`
 #   gives the event, its actors, the head commit's earlier reports, the
-#   draft flag and a diff of some size, and the decision must be $decision.
+#   draft flag and a diff of some size, and the decision must be $decision;
+#   a case that sets $limit must also print that limit.
 # - The PR's earlier reports, scripts/review-reports.sh: a case `reports_*`
 #   gives the PR's reviews, and the commits that count as reported must be
 #   $reported, and earlier.md, the last report that is a review, must
@@ -38,7 +39,7 @@ cases=(
   allow_mention_defused allow_marker_defused allow_note_marker_defused allow_path_outside_repo
   refuse_not_json refuse_bad_severity refuse_missing_why refuse_bad_line
   allow_earlier_fixed_and_standing allow_earlier_defused refuse_bad_earlier_status
-  refuse_missing_earlier too_large_note
+  refuse_missing_earlier too_large_note too_large_note_other_limit refuse_too_large_without_limit
   allow_coverage_of_changed_lines allow_coverage_in_subfolder allow_coverage_none_measured
   allow_coverage_unknown coverage_kept_with_blocking allow_coverage_exact_path_wins
   diff_code_kept diff_lockfiles_dropped diff_generated_dropped diff_pin_bump_dropped
@@ -49,7 +50,7 @@ cases=(
   gate_review_comment_reviewed gate_outsider_review_comment_skipped
   gate_app_review_comment_skipped gate_draft_skipped gate_review_comment_on_draft_reviewed
   gate_reviewed_commit_skipped gate_review_comment_on_reviewed_commit_reviewed
-  gate_other_commit_reviewed gate_at_limit_reviewed gate_too_large
+  gate_other_commit_reviewed gate_at_limit_reviewed gate_too_large gate_limit_printed
   gate_too_large_on_review_comment gate_too_large_noted_commit_skipped
   gate_removed_comment_lines_counted gate_review_comment_checks_failed
   gate_review_comment_checks_running gate_review_comment_checks_missing
@@ -171,12 +172,22 @@ case_refuse_missing_earlier() {
 # Too large to review well: a note, no findings, and a neutral check, which
 # neither passes the PR as reviewed nor sends an agent PR to rework.
 case_too_large_note() {
-  report_args=(--too-large 2400)
+  report_args=(--too-large 2400 --limit 1500)
   want=neutral
   expected='<!-- studio:too-large -->
 ## Automated review
 
 This PR changes 2400 lines, over the 1,500 one review covers well, so it was not reviewed.'
+}
+# The note states the gate's limit, whatever it is, so the two can't drift.
+case_too_large_note_other_limit() {
+  report_args=(--too-large 900 --limit 800)
+  want=neutral
+  expected='This PR changes 900 lines, over the 800 one review covers well'
+}
+case_refuse_too_large_without_limit() {
+  report_args=(--too-large 2400)
+  expected='--too-large needs --limit'
 }
 # Coverage of the changed lines, from the diff review read and the line
 # coverage the baseline checks uploaded. Reported, never gated.
@@ -402,6 +413,8 @@ case_gate_review_comment_on_reviewed_commit_reviewed() { gate event=issue_commen
 case_gate_other_commit_reviewed() { gate reports="2222222222222222222222222222222222222222 ${HEAD_SHA:0:7}"; decision=review; }
 case_gate_at_limit_reviewed() { gate changed=1500; decision=review; }
 case_gate_too_large() { gate changed=1501; decision=too-large; }
+# The gate prints its limit, which the "too large" note states.
+case_gate_limit_printed() { gate changed=1501; decision=too-large; limit=1500; }
 case_gate_too_large_on_review_comment() { gate event=issue_comment changed=4000; decision=too-large; }
 # The note is that commit's report: a re-run doesn't post it again.
 case_gate_too_large_noted_commit_skipped() { gate changed=4000 reports="$HEAD_SHA"; decision=skip; }
@@ -424,7 +437,7 @@ review() {
 }
 note() {
   local text
-  text="$(bash "$report_script" --too-large 2400 --standards "$work/standards" --standards-url u \
+  text="$(bash "$report_script" --too-large 2400 --limit 1500 --standards "$work/standards" --standards-url u \
     --code-url c --report "$work/note.md" >/dev/null && cat "$work/note.md")"
   review "$1" "$APP_LOGIN" "$text"
 }
@@ -520,6 +533,12 @@ run_gate_case() {
     indent <<<"$output"
     return 1
   fi
+  got="$(sed -n 's/^limit=//p' <<<"$output" | head -n 1)"
+  if [[ -n "$limit" && "$got" != "$limit" ]]; then
+    echo "WRONG  $name: limit '$got', not '$limit':"
+    indent <<<"$output"
+    return 1
+  fi
   echo "ok     $name"
 }
 
@@ -578,7 +597,7 @@ run_diff_case() {
 
 wrong=0
 for name in "${selected[@]}"; do
-  findings="" expected="" unexpected="" kept="" dropped="" decision="" earlier="" want=""
+  findings="" expected="" unexpected="" kept="" dropped="" decision="" limit="" earlier="" want=""
   report_args=()
   if [[ "$name" == diff_* ]]; then
     mkdir -p "$work/repo-$name"

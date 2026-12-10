@@ -4,12 +4,13 @@
 # Callers hold only triggers, concurrency, permissions and named secrets.
 #
 # The only comment command: `/review`, the whole comment in any case, from
-# the human on an open PR of this repo's own branches, not a fork's. It forces a fresh review of the PR's current commit, even a
-# draft's, even one that already has a review report, once that commit's
-# `checks / pnpm check` from pr.yml has passed; otherwise a failure comment
-# says so. It runs no checks itself: a comment's run belongs to the default
-# branch, and the PR's code never runs there. Anyone else's comment, and any
-# other comment, starts no job.
+# the human on an open PR of this repo's own branches, not a fork's. It
+# forces a fresh review of the PR's current commit, even a draft's, even one
+# that already has a review report, once that commit's `checks / pnpm check`
+# from pr.yml has passed; otherwise a failure comment says so. It runs no
+# checks itself: a comment's run belongs to the default branch, and the PR's
+# code never runs there. Anyone else's comment, and any other comment,
+# starts no job.
 
 name: comment
 
