@@ -3,9 +3,9 @@
 # inactivity stops only that clock, and `scripts/wake.sh` restarts them.
 # The task itself is the reusable loose-ends.yml.
 #
-# It has no `schedule` line until its turn in the rollout: wiring step 5
-# switches it on, daily, as the first clock, through a studio PR that adds
-# only that line. Until then it runs by hand, from main.
+# Wiring step 5 switched it on, daily, as the first clock, through the
+# studio PR that added the `schedule` line. It also runs by hand, from main.
+# The minute is off the hour, when GitHub's scheduled runs queue longest.
 #
 # One concurrency group, with cancel-in-progress: a newer run's tally is as
 # good as the older one's, and two never edit the issue at once.
@@ -13,6 +13,8 @@
 name: loose ends clock
 
 on:
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 concurrency:
