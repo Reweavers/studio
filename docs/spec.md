@@ -64,7 +64,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 
 | Task | Studio app token |
 | --- | --- |
-| Automated review | Contents read; Pull requests and Checks write |
+| Automated review | Contents read; Pull requests and Checks write. For `/review` only, a separate token with Checks and Actions read, to read the head commit's checks and their coverage |
 | Rework | Contents and Pull requests write |
 | Implementer | Contents, Pull requests and Issues write |
 | Ratchet | Contents and Pull requests write |
@@ -91,7 +91,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 
 | Task | Trigger | Model | `STUDIO_PAUSED` | Wired in |
 | --- | --- | --- | --- | --- |
-| [Baseline checks](#baseline-checks) | PR push | None | Always runs | Project `pr.yml`, `comment.yml` |
+| [Baseline checks](#baseline-checks) | PR push | None | Always runs | Project `pr.yml` |
 | [Preview](#preview-and-prod-deploys) | PR push; PR close | None | Always runs | Project `pr.yml` |
 | [`prod` deploy](#preview-and-prod-deploys) | Push to `main` | None | Always runs | Project `main.yml` |
 | [Automated review](#automated-review) | Baseline checks pass on a non-draft PR; `/review` | Yes | Exempt | Project `pr.yml`, `comment.yml` |
@@ -111,7 +111,7 @@ The three brakes are the baseline checks (automated checks), automated review, a
 
 The **baseline checks** are studio-owned, one rule or setting each. A project may add checks and never changes a baseline check.
 
-1. **Trigger.** Every push to a PR (`opened`, `reopened`, `synchronize`, `ready_for_review`), through the `checks` job of `pr.yml`. A `/review` comment from the human reruns it first. Studio repo PRs run the same checks against `template/`.
+1. **Trigger.** Every push to a PR (`opened`, `reopened`, `synchronize`, `ready_for_review`), through the `checks` job of `pr.yml`. A `/review` comment reruns nothing: a comment's run belongs to the default branch, where a PR's code must not run (#8). Studio repo PRs run the same checks against `template/`.
 2. **What it does.** One job runs `pnpm check`, which runs every gate, keeps going past a failure and exits non-zero if any failed:
    - a frozen install of the exact-pinned set (`pnpm install --frozen-lockfile`);
    - format (`oxfmt --check`);
@@ -132,7 +132,7 @@ The **baseline checks** are studio-owned, one rule or setting each. A project ma
    It reads the git host only, and writes one status check and the coverage artifact.
 3. **What it triggers next.** On a pass, automated review, as a later job of the same run. It is one of the two required checks.
 4. **Where the human re-enters.** Fixing their own red PR. Only the human grants an exemption, and only the human or a model-free step adds to an exception list.
-5. **What stops duplicate work.** `pr.yml` and `comment.yml` share one concurrency group per PR with `cancel-in-progress`, so a new push replaces the run on the old commit.
+5. **What stops duplicate work.** `pr.yml` has one concurrency group per PR with `cancel-in-progress`, so a new push replaces the run on the old commit.
 
 Detail: *What baseline of automated checks must every project pass?*, *Run the candidate gates on a scaffolded CAFE app*, *Where do standards live, and how do they accumulate?*.
 
@@ -160,16 +160,16 @@ Detail: *How do deploys work, and on which Cloudflare plan?*.
 
 ### Automated review
 
-1. **Trigger.** A non-draft PR is opened, reopened, marked ready or pushed to, and the baseline checks have passed on its head commit. This covers every PR, the human's included. A red commit gets no review, and a draft gets none, which is how the human controls how often reviews run. A `/review` comment from the human forces a fresh review of the current commit; it is the only comment command. Exempt from `STUDIO_PAUSED`.
+1. **Trigger.** A non-draft PR is opened, reopened, marked ready or pushed to, and the baseline checks have passed on its head commit. This covers every PR, the human's included. A red commit gets no review, and a draft gets none, which is how the human controls how often reviews run. A `/review` comment from the human, the whole comment, forces a fresh review of the current commit, a draft's included, once that commit's baseline checks from `pr.yml` have passed; otherwise a failure comment says they haven't. It is the only comment command, and `comment.yml` runs no checks (#8). Exempt from `STUDIO_PAUSED`.
 2. **What it does.**
-   - **Harness step.** Read-only. It reads the diff (without lockfiles, generated files or pure pin bumps), the ticket the PR closes, the project's `AGENTS.md`, the standards (index first) and the surrounding code. It does not read outsiders' comments, earlier review threads, coverage or the preview. A diff over about 1,500 changed lines gets a "too large to review well" note instead.
+   - **Harness step.** Read-only. It reads the diff (without lockfiles, generated files or pure pin bumps), the ticket the PR closes, the project's `AGENTS.md`, the standards (index first) and the surrounding code. It also reads the PR's last review report, to say which of its findings are fixed or still stand. It does not read outsiders' comments, replies to a report, coverage or the preview. A diff over about 1,500 changed lines gets a "too large to review well" note instead, under its own hidden marker, with a neutral `automated review`.
    - **Findings.** It writes **findings** to a file and never posts. Each has a severity (blocking, suggestion or lesson), why it matters, and a link to a standard, or else the upstream doc, or else a "no standard yet" mark. It never invents house rules. Each review covers the whole PR and says which earlier findings are fixed or still stand.
-   - **Posting step.** Model-free, skipped if the run was cancelled. It posts one **review report** as the studio app, with coverage of the changed lines added from the baseline checks' artifact, and sets a check run named `automated review`: failed if any finding is blocking. That check is not required, because the human merges by hand and may overrule it.
+   - **Posting step.** Model-free, skipped if the run was cancelled. Just before posting it reads the PR again: if the head has moved on, or, on a run `/review` didn't force, the head got a report meanwhile, it posts nothing. Otherwise it posts one **review report** as the studio app, with coverage of the changed lines added from the baseline checks' artifact, and sets a check run named `automated review`: failed if any finding is blocking. That check is not required, because the human merges by hand and may overrule it.
    - **Nothing a model wrote.** Review ends before the model starts and passes `automated review` in two cases. An upgrade PR that holds only what model-free steps wrote gets a report saying "pins only, nothing to review". An adoption PR gets one saying "written by a model-free step, nothing to review".
    - **Services.** Reads the git host and the ticket tracker. Writes one review and one check run on the git host.
 3. **What it triggers next.** On the human's PRs, nothing. On an agent PR, a failed `automated review` triggers rework. Posting the review report starts no run: `pr.yml` does not listen for PR reviews.
 4. **Where the human re-enters.** Reading the review report and merging by hand. Replies disputing a finding trigger nothing; the sharpen task reads them later.
-5. **What stops duplicate work.** The per-PR concurrency group cancels the review of an old commit, and a run whose head commit already has a review report exits.
+5. **What stops duplicate work.** `pr.yml`'s per-PR concurrency group cancels the review of an old commit, and a run whose head commit already has a review report exits. `/review` has a concurrency group of its own per PR, so it never cancels or replaces a `pr.yml` run, a preview or a destroy; a push stops its review at the posting step instead, after the model has run (#8).
 
 Detail: *How does the automated review task work?*.
 

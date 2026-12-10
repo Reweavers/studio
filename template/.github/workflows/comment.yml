@@ -4,10 +4,12 @@
 # Callers hold only triggers, concurrency, permissions and named secrets.
 #
 # The only comment command: `/review`, the whole comment, from the human on
-# an open PR. It reruns the baseline checks on the PR's merge commit, then,
-# once they pass, forces a fresh review of the PR's current commit, even a
-# draft's, even one that already has a review report. Anyone else's comment,
-# and any other comment, starts no job.
+# an open PR. It forces a fresh review of the PR's current commit, even a
+# draft's, even one that already has a review report, once that commit's
+# `checks / pnpm check` from pr.yml has passed; otherwise a failure comment
+# says so. It runs no checks itself: a comment's run belongs to the default
+# branch, and the PR's code never runs there. Anyone else's comment, and any
+# other comment, starts no job.
 
 name: comment
 
@@ -34,22 +36,15 @@ permissions:
   contents: read
 
 jobs:
-  # No secrets. Its own token reads the PR, which the comment only names.
-  checks:
+  # Automated review, as in pr.yml: the OAuth token and the studio app's key
+  # only. Its own token reads the PR and the ticket it closes; the studio
+  # app's tokens, minted inside, read the head's checks and post.
+  review:
     if: >-
       github.event.issue.pull_request && github.event.issue.state == 'open'
       && github.event.comment.body == '/review'
       && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
       && github.actor == vars.STUDIO_HUMAN_LOGIN
-    uses: Reweavers/studio/.github/workflows/checks.yml@main
-    permissions:
-      contents: read
-      pull-requests: read
-
-  # Automated review once the checks pass, as in pr.yml: the OAuth token and
-  # the studio app's key only.
-  review:
-    needs: checks
     uses: Reweavers/studio/.github/workflows/review.yml@main
     permissions:
       contents: read
