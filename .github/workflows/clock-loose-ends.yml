@@ -1,4 +1,4 @@
-# The loose-ends task's clock: one of the studio's five, each in its own
+# The loose-ends task's clock: one of the studio's four, each in its own
 # small file holding only its triggers, so GitHub disabling one for
 # inactivity stops only that clock, and `scripts/wake.sh` restarts them.
 # The task itself is the reusable loose-ends.yml.

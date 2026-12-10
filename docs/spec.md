@@ -11,8 +11,8 @@ Assembled 2026-11-20 from the resolved tickets of the *Software studio setup* ma
 
 | Slot | Product | How it is used |
 | --- | --- | --- |
-| Ticket tracker | GitHub Issues | Each project's issues, plus the studio repo's own issues for the loose-ends issue and model-pin notices. Labels are the queues. |
-| Ticket source | The human, and the model-change notice | See [Ticket sources](#ticket-sources). A feedback button is out of scope. |
+| Ticket tracker | GitHub Issues | Each project's issues, plus the studio repo's own issue for the loose-ends issue. Labels are the queues. |
+| Ticket source | The human | See [Ticket sources](#ticket-sources). A feedback button is out of scope. |
 | Git host | GitHub | A free organisation owns every repo. Repos are public with "Collaborators only" on issues and PRs. |
 | Orchestrator | GitHub Actions | Each task's wiring is a workflow file in a repo. Nothing lives in a vendor's account. |
 | Runner | GitHub-hosted standard runners | Free on public repos, for every task. |
@@ -38,7 +38,7 @@ Detail: *Which products fill the orchestrator and runner slots?*, *Personal acco
 - the **standards**, one rule per file in `standards/`, indexed by `standards/README.md`;
 - the **project template** at `template/`;
 - the setup script that creates a project;
-- one small workflow file per **clock**, five in all, holding only `schedule` and dispatch by hand, and calling a reusable workflow;
+- one small workflow file per **clock**, four in all, holding only `schedule` and dispatch by hand, and calling a reusable workflow;
 - the `wake` script, the "back from a break" checklist and the project-retirement checklist.
 
 Its own PRs get `actionlint`, the PR branch's checks workflow run against `template/`, and automated review from `main`'s review workflow. Nothing deploys from it.
@@ -84,7 +84,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 
 ### Pausing and failing
 
-- **`STUDIO_PAUSED`.** An organisation variable the human sets to take the subscription's limits back. Every task with a model checks it first and skips cleanly when it is set. Automated review and the loose-ends task are exempt. Baseline checks, preview, `prod`, adoption and the model-change notice have no model and never check it.
+- **`STUDIO_PAUSED`.** An organisation variable the human sets to take the subscription's limits back. Every task with a model checks it first and skips cleanly when it is set. Automated review and the loose-ends task are exempt. Baseline checks, preview, `prod` and adoption have no model and never check it.
 - **Failure.** A final step posts a studio app comment on the ticket or PR the run was working on, with the run link, the reason and a hidden `<!-- studio:failure -->` marker. There are no automatic retries: the human re-runs in Actions or re-applies the trigger label. A failed scheduled run has nowhere to comment and shows in the loose-ends issue.
 
 ## Tasks
@@ -341,9 +341,7 @@ Detail: *How does the human see the studio's loose ends?*.
 
 - **What stops the same report being filed twice?** The human sees the open issues, and explore's duplicate search catches what the human misses.
 
-**The model-change notice.** A weekly clock in the studio repo starts a model-free job that reads Claude Code's changelog for model names and "default". On a match the studio app opens a "Revisit the model pin" issue in the studio repo, quoting the lines. Its clock sits in its own small file like the other four, is switched on at wiring step 5 straight after the loose-ends clock, and is restarted by `wake`. It has no model, so it ignores `STUDIO_PAUSED`.
-
-- **What stops it filing twice?** The issue records the changelog version it covered, the next check starts from there, and it adds to an open issue instead of opening a second.
+**No model-change notice.** A weekly job reading Claude Code's changelog for model changes was planned and dropped on 2026-12-10: the human hears of a new model without it, and moves the model pin with a studio PR.
 
 Detail: *How do user reports reach the studio, and what does the explore task do?*, *How does the automated review task work?*.
 
@@ -377,7 +375,7 @@ The rollout has two phases. The **wiring phase** proves the studio's wiring on t
 
 - **PR-triggered tasks** (baseline checks, preview, automated review, rework) arrive with the project template. They are on from a project's first PR and never off.
 - **Label-triggered tasks** (implementer, explore) are on the day the human first applies the label on Sum of a Kind. Nothing is configured.
-- **Clocks.** There are five: loose ends (daily), the model-change notice (weekly), upgrade (weekly), sharpen (weekly) and ratchet (daily). Each has a workflow file in the studio repo with no `schedule` line until its turn. Switching one on is one studio PR adding the line, so the rollout can be read in the studio repo's history.
+- **Clocks.** There are four: loose ends (daily), upgrade (weekly), sharpen (weekly) and ratchet (daily). Each has a workflow file in the studio repo with no `schedule` line until its turn. Switching one on is one studio PR adding the line, so the rollout can be read in the studio repo's history.
 - **The upgrade's project leg** starts on a merge the human makes in the studio repo, so it is on once built.
 
 ### Wiring phase, on the scratch project
@@ -388,7 +386,7 @@ Each step is built, shown to stop a deliberate fault, and left on.
 2. **Baseline checks.** The template and setup script create the repo `scratch`, then one faulty PR per gate.
 3. **Preview, destroy on close, and `prod` with its smoke check.** The scratch project gets its own `production` environment, token and one production deploy. Its faults include a PR closed while its preview is deploying, which must leave no stage.
 4. **Automated review**, after the standards seed PR. A PR that breaks a seeded standard must fail `automated review`. This is the first run that spends model usage.
-5. **Loose-ends task**, with its daily clock: the first clock switched on, before any task that can leave a loose end. The model-change notice's weekly clock is switched on straight after, so a failed notice run has somewhere to show.
+5. **Loose-ends task**, with its daily clock: the first clock switched on, before any task that can leave a loose end.
 6. **Implementer and rework.** One ticket through, and one agent PR through a rework round.
 7. **Upgrade.** The studio leg by hand, merged, then the project leg on `scratch`. The deliberate fault is a model-written commit that adds an exception-list line, which the posting step must refuse.
 8. **Adoption, then ratchet.** No exception list is edited by hand:
@@ -435,7 +433,7 @@ Because Sum of a Kind starts from the template, adoption PRs, exception lists an
 
 ### The 60-day rule
 
-GitHub disables scheduled workflows in a public repo after 60 days with no repository activity, and user reports say the whole workflow file stops. So no project carries a `schedule`, each of the five clocks sits in its own small file in the studio repo, and there is no keepalive: the studio repo stays active through the weekly upgrade and sharpen merges. After 60 days with none, the clocks stop until the human runs the `wake` script, which re-enables all five.
+GitHub disables scheduled workflows in a public repo after 60 days with no repository activity, and user reports say the whole workflow file stops. So no project carries a `schedule`, each of the four clocks sits in its own small file in the studio repo, and there is no keepalive: the studio repo stays active through the weekly upgrade and sharpen merges. After 60 days with none, the clocks stop until the human runs the `wake` script, which re-enables all four.
 
 Detail: *What does the studio cost a month, and in what order are its triggers switched on?*, *Which project is the studio proven on first?*, *What did writing the spec leave unsettled?*.
 
@@ -542,7 +540,7 @@ Detail: *What does the studio cost a month, and in what order are its triggers s
 - **Adoption.** Dispatch it after a new baseline check merges, and merge each adoption PR.
 - **Clocks.** Switch each on with a studio PR that adds its `schedule` line.
 - **Dials.** Count the evidence by hand and loosen one dial at a time. On trouble, decide what goes back.
-- **Model pin.** Answer a "Revisit the model pin" issue with a PR.
+- **Model pin.** When a new model comes out, move the pin with a studio PR.
 - **Urgent fix.** Unpause and dispatch the upgrade by hand.
 - **Spam.** Lock a thread or set a temporary interaction limit.
 - **Slow runs.** If Actions proves too slow in use, change one task's runner to an Actions-compatible vendor on its `runs-on:` line. Nothing is measured.
@@ -556,7 +554,7 @@ No other token has a renewal decided.
 
 ### Back from a break
 
-A checklist in the studio repo. Its first line: run the `wake` script, which re-enables all five clocks after GitHub disabled them for 60 idle days. The loose-ends issue's stale refresh date is the sign that the clocks have stopped.
+A checklist in the studio repo. Its first line: run the `wake` script, which re-enables all four clocks after GitHub disabled them for 60 idle days. The loose-ends issue's stale refresh date is the sign that the clocks have stopped.
 
 ## Not confirmed
 
