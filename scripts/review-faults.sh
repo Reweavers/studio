@@ -53,7 +53,8 @@ cases=(
   gate_too_large_on_review_comment gate_too_large_noted_commit_skipped
   gate_removed_comment_lines_counted gate_review_comment_checks_failed
   gate_review_comment_checks_running gate_review_comment_checks_missing
-  gate_outsider_review_comment_checks_failed_skipped
+  gate_outsider_review_comment_checks_failed_skipped gate_review_comment_on_fork_skipped
+  gate_push_from_fork_skipped gate_login_case_ignored
   reports_none reports_only_the_apps reports_note_counts_as_reported
   reports_earlier_skips_note reports_phrase_in_review_kept reports_unset_app_counts_none
 )
@@ -356,7 +357,7 @@ case_diff_node_version_dropped() {
 HEAD_SHA=1111111111111111111111111111111111111111
 gate() {
   event=pull_request actor=yarrow rerun_by=yarrow human=yarrow draft=false reports="" changed=10
-  removed_prefix='old ' checks=success
+  removed_prefix='old ' checks=success fork=false
   local assignment
   for assignment in "$@"; do printf -v "${assignment%%=*}" '%s' "${assignment#*=}"; done
 }
@@ -385,6 +386,12 @@ case_gate_outsider_review_comment_checks_failed_skipped() {
   gate event=issue_comment actor=mallory rerun_by=mallory checks=failure
   decision=skip
 }
+# A fork's PR is anyone's code: the human's `/review` doesn't bring it in,
+# just as a push from a fork, whose actor is its author, starts nothing.
+case_gate_review_comment_on_fork_skipped() { gate event=issue_comment fork=true; decision=skip; }
+case_gate_push_from_fork_skipped() { gate fork=true; decision=skip; }
+# GitHub logins ignore case, as Actions' `==` does in comment.yml's `if`.
+case_gate_login_case_ignored() { gate event=issue_comment actor=Yarrow rerun_by=YARROW; decision=review; }
 case_gate_draft_skipped() { gate draft=true; decision=skip; }
 case_gate_review_comment_on_draft_reviewed() { gate event=issue_comment draft=true; decision=review; }
 # A re-run of review on a reviewed commit exits without a second report.
@@ -505,7 +512,7 @@ run_gate_case() {
   sized_diff >"$work/gate-diff.txt"
   tr ' ' '\n' <<<"$reports" >"$work/gate-reports.txt"
   output="$(bash "$gate_script" --event "$event" --actor "$actor" --rerun-by "$rerun_by" \
-    --human "$human" --app 'studio-app[bot]' --draft "$draft" --head "$HEAD_SHA" --checks "$checks" \
+    --human "$human" --app 'studio-app[bot]' --draft "$draft" --head "$HEAD_SHA" --checks "$checks" --fork "$fork" \
     --reports "$work/gate-reports.txt" --diff "$work/gate-diff.txt" 2>&1)" || status=$?
   got="$(sed -n 's/^decision=//p' <<<"$output" | head -n 1)"
   if ((status != 0)) || [[ "$got" != "$decision" ]]; then
