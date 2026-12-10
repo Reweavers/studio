@@ -520,7 +520,7 @@ jobs:
               && format('`/review` reviews only a commit whose baseline checks passed, and `checks / pnpm check` on {0} is {1}.', needs.head.outputs.head, needs.head.outputs.checks)
               || needs.harness.result != 'success'
               && format('The harness job ended {0}: it gave no findings, so nothing was posted.', needs.harness.result)
-              || 'Posting the review report failed.' }}
+              || 'Reading the PR''s head, or posting the review report, failed.' }}
           retry: >-
             ${{ needs.harness.outputs.decision == 'checks-not-passed'
               && 'Comment `/review` again once the checks pass, or push a fix: its own run is reviewed once its checks pass.'
