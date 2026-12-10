@@ -13,9 +13,9 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
 # One group per PR: a new push cancels the run on the old commit, its review
-# included. Closing the
-# PR cancels nothing: its destroy waits for a running preview to finish, so a
-# late deploy can't leave the stage standing and no deploy stops half-written.
+# included. Closing the PR cancels nothing: its destroy waits for a running
+# preview to finish, so a late deploy can't leave the stage standing and no
+# deploy stops half-written. comment.yml's `/review` has a group of its own.
 concurrency:
   group: ${{ github.repository }}-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: ${{ github.event.action != 'closed' }}
@@ -29,10 +29,12 @@ jobs:
     if: ${{ github.event.action != 'closed' }}
     uses: Reweavers/studio/.github/workflows/checks.yml@main
 
-  # Automated review, once the checks pass: a red commit gets no review, and
-  # nor does a draft. The OAuth token and the studio app's key only. Its own
-  # token reads the PR and the ticket it closes; the studio app's token,
-  # minted inside, posts.
+  # Automated review of this run's commit, once the checks pass: a red
+  # commit gets no review. review.yml's gate skips a draft, and a commit that
+  # already has a report; the human's `/review` (comment.yml) can force one.
+  # The OAuth token and the studio app's key only. Its own token reads the
+  # PR and the ticket it closes; the studio app's token, minted inside,
+  # posts.
   review:
     needs: checks
     uses: Reweavers/studio/.github/workflows/review.yml@main
