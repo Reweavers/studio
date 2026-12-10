@@ -1,39 +1,46 @@
 # Automated review, reusable. Every project's `pr.yml` calls it at `@main`
 # from its `review` job, after `checks` passes, as a later job of the same
-# run; its `comment.yml` calls it the same way on the human's `/review`
-# comment, after rerunning the checks. The studio repo's own `pr.yml` calls
-# it at `@main` too, so a studio PR is reviewed by main's review, never its
-# own. It never reads STUDIO_PAUSED: review is exempt.
+# run; its `comment.yml` calls it on the human's `/review` comment. The
+# studio repo's own `pr.yml` calls it at `@main` too, so a studio PR is
+# reviewed by main's review, never its own. It never reads STUDIO_PAUSED:
+# review is exempt.
 #
-# Two jobs, so the model never holds a token that can post:
+# Three jobs, so the model never holds a token that can post:
 #
-# - `harness`: model-free steps find the PR's head commit, gather what review
-#   reads and decide, with scripts/review-gate.sh, whether to review it: a
-#   run from anyone but the human or the studio app, a draft, or a commit
-#   that already has a review report gets none, unless the human's `/review`
-#   forced it; a diff over about 1,500 changed lines gets the "too large"
-#   note instead. Only then does Claude Code, through the Claude Code GitHub
+# - `head`: model-free. The PR's head commit; for a `/review`, whether that
+#   commit's `checks / pnpm check` from pr.yml passed, and the coverage that
+#   run uploaded, read with a studio app token narrowed to Checks and
+#   Actions read. A `/review` reruns no checks: a comment's run belongs to
+#   the default branch, and the PR's code never runs there.
+# - `harness`: model-free steps gather what review reads and decide, with
+#   scripts/review-gate.sh, whether to review the head: a run from anyone
+#   but the human or the studio app, a draft, or a commit that already has
+#   a review report gets none, unless the human's `/review` forced it; a
+#   `/review` on a head whose checks haven't passed gets a failure comment;
+#   a diff over about 1,500 changed lines gets the "too large" note
+#   instead. Only then does Claude Code, through the Claude Code GitHub
 #   Action in automation mode, read it and answer with findings, which a
 #   model-free step writes to a file. Its only tools read files; its only
 #   GitHub token is the run's own, which can read and never write; it never
 #   pushes or posts.
 # - `post`: model-free, skipped if the run was cancelled or the gate said
 #   skip. It mints a 1-hour studio app token narrowed to Contents read and
-#   Pull requests and Checks write, posts one review report, with coverage of
-#   the changed lines from the baseline checks' `coverage` artifact of the
-#   same run, and sets the check run `automated review`: failed if any
-#   finding is blocking, neutral for the "too large" note. That check is not
-#   required. On a failure anywhere in the run, it posts a studio app comment
-#   on the PR with the run link, the reason and the hidden
-#   `<!-- studio:failure -->` marker. There are no automatic retries: the
-#   human re-runs it in Actions, or comments `/review`.
+#   Pull requests and Checks write, posts one review report, with coverage
+#   of the changed lines from the baseline checks' `coverage` artifact, and
+#   sets the check run `automated review`: failed if any finding is
+#   blocking, neutral for the "too large" note. That check is not required.
+#   On a failure anywhere in the run, it posts a studio app comment on the
+#   PR with the run link, the reason and the hidden `<!-- studio:failure -->`
+#   marker. There are no automatic retries: the human re-runs it in Actions,
+#   or comments `/review`.
 #
-# One report per commit: each report, or "too large" note, opens with the hidden marker
-# `<!-- studio:review-report <head SHA> -->`, and only the studio app's
-# reviews count (scripts/review-reports.sh). A push cancels the review of
-# an old commit: pr.yml's per-PR concurrency group cancels its own run in
-# progress, and a `/review` run, in comment.yml's own group, posts nothing
-# once the PR's head has moved on.
+# One report per commit: each report, or "too large" note, opens with the
+# hidden marker `<!-- studio:review-report <head SHA> -->`, and only the
+# studio app's reviews count (scripts/review-reports.sh). A run checks again
+# just before posting: a report that arrived meanwhile stops one that wasn't
+# forced. A push stops the review of an old commit: pr.yml's per-PR
+# concurrency group cancels its own run in progress, and a `/review` run, in
+# comment.yml's own group, posts nothing once the PR's head has moved on.
 #
 # The task definition, tasks/review/, the standards and the scripts are read
 # from the studio repo at this workflow's own commit (job.workflow_sha), so
@@ -59,7 +66,7 @@ on:
         description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
         required: true
       STUDIO_APP_PRIVATE_KEY:
-        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the posting job only."
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the head and posting jobs, never the harness."
         required: true
 
 permissions:
@@ -72,12 +79,97 @@ defaults:
     shell: bash
 
 jobs:
-  harness:
-    name: harness
+  # Model-free. The PR's head commit, and, for a `/review`, whether that
+  # commit's baseline checks passed and the coverage they uploaded. A
+  # `/review` reruns no checks: its run belongs to the default branch, where
+  # the PR's code never runs. A studio app token narrowed to Checks and
+  # Actions read reads the head's `checks / pnpm check` and the pr.yml run
+  # that made it, so no caller has to grant the run's own token more.
+  head:
+    name: head
     # Who may start a run; scripts/review-gate.sh checks again, with the rest.
     if: >-
       (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      head: ${{ steps.pr.outputs.head }}
+      base: ${{ steps.pr.outputs.base }}
+      draft: ${{ steps.pr.outputs.draft }}
+      checks: ${{ steps.checks.outputs.checks || 'success' }}
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      # A pull_request event carries the head; a `/review` comment carries
+      # only the PR's number, so it is read now: the current commit the
+      # comment asks about.
+      - name: The PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR" --jq '
+            "head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"
+          ' | tee -a "$GITHUB_OUTPUT"
+
+      - name: Studio app token
+        id: token
+        if: ${{ github.event_name == 'issue_comment' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: read
+          permission-actions: read
+
+      # The head's latest `checks / pnpm check`, made by Actions: success,
+      # failure, pending or missing. On success, the coverage its run
+      # uploaded, which the post job reads as it reads pr.yml's own.
+      - name: The head's checks
+        id: checks
+        if: ${{ github.event_name == 'issue_comment' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          check="$(gh api -X GET "repos/$REPO/commits/$HEAD_SHA/check-runs" -f check_name='checks / pnpm check' -f filter=latest \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last // empty')"
+          if [[ -z "$check" ]]; then
+            state=missing
+          elif [[ "$(jq -r .status <<<"$check")" != completed ]]; then
+            state=pending
+          elif [[ "$(jq -r .conclusion <<<"$check")" == success ]]; then
+            state=success
+          else
+            state=failure
+          fi
+          echo "checks=$state" | tee -a "$GITHUB_OUTPUT"
+          if [[ "$state" == success ]]; then
+            suite="$(jq -r .check_suite.id <<<"$check")"
+            run="$(gh api "repos/$REPO/actions/runs?check_suite_id=$suite" --jq '.workflow_runs[0].id // empty')"
+            if [[ -n "$run" ]] && gh run download "$run" -R "$REPO" -n coverage -D "$RUNNER_TEMP/coverage"; then
+              echo "Coverage from run $run."
+              echo "coverage=true" >>"$GITHUB_OUTPUT"
+            else
+              echo "No coverage from the head's checks: the report will say it is not known."
+            fi
+          fi
+
+      - if: ${{ steps.checks.outputs.coverage == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage/
+          retention-days: 7
+
+  harness:
+    name: harness
+    needs: head
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -87,27 +179,12 @@ jobs:
     outputs:
       decision: ${{ steps.gate.outputs.decision }}
       changed: ${{ steps.gate.outputs.changed }}
-      head: ${{ steps.pr.outputs.head }}
     steps:
-      # The PR and its head commit. A pull_request event carries them; a
-      # `/review` comment carries only the PR's number, so they are read
-      # now, which is the current commit the comment asks about.
-      - name: The PR
-        id: pr
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-        run: |
-          gh api "repos/$REPO/pulls/$PR" --jq '
-            "head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"
-          ' | tee -a "$GITHUB_OUTPUT"
-
       # The PR's head commit, which the report's line links point at, with
       # the history back to where it left its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.pr.outputs.head }}
+          ref: ${{ needs.head.outputs.head }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -138,7 +215,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-          BASE_REF: ${{ steps.pr.outputs.base }}
+          BASE_REF: ${{ needs.head.outputs.base }}
           APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           mkdir -p .review
@@ -180,11 +257,12 @@ jobs:
           RERUN_BY: ${{ github.triggering_actor }}
           HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
           APP: ${{ vars.STUDIO_APP_LOGIN }}
-          DRAFT: ${{ steps.pr.outputs.draft }}
-          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          DRAFT: ${{ needs.head.outputs.draft }}
+          HEAD_SHA: ${{ needs.head.outputs.head }}
+          CHECKS: ${{ needs.head.outputs.checks }}
         run: |
           bash .studio/scripts/review-gate.sh --event "$EVENT" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
-            --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" \
+            --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" --checks "$CHECKS" \
             --reports "$RUNNER_TEMP/reported.txt" --diff .review/diff.txt | tee -a "$GITHUB_OUTPUT"
 
       # The pin and the instructions from the task definition: the model and
@@ -262,16 +340,17 @@ jobs:
 
   post:
     name: post
-    needs: harness
-    # Nothing to post when the gate said skip. A harness that failed before
-    # the gate decided still gets its failure comment.
-    if: ${{ !cancelled() && needs.harness.result != 'skipped' && needs.harness.outputs.decision != 'skip' }}
+    needs: [head, harness]
+    # Nothing to post when the gate said skip. A run that failed before the
+    # gate decided still gets its failure comment, and so does a `/review`
+    # on a head whose checks haven't passed.
+    if: ${{ !cancelled() && needs.head.result != 'skipped' && needs.harness.outputs.decision != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number || github.event.issue.number }}
-      HEAD_SHA: ${{ needs.harness.outputs.head }}
+      HEAD_SHA: ${{ needs.head.outputs.head }}
       DECISION: ${{ needs.harness.outputs.decision }}
     steps:
       - name: Studio app token
@@ -296,6 +375,7 @@ jobs:
           sparse-checkout: |
             standards
             scripts/review-report.sh
+            scripts/review-reports.sh
             .github/actions/failure-comment
           sparse-checkout-cone-mode: false
 
@@ -316,7 +396,7 @@ jobs:
 
       - name: Review report
         id: report
-        if: ${{ needs.harness.result == 'success' }}
+        if: ${{ needs.harness.result == 'success' && (needs.harness.outputs.decision == 'review' || needs.harness.outputs.decision == 'too-large') }}
         env:
           STUDIO: ${{ job.workflow_repository }}
           STUDIO_SHA: ${{ job.workflow_sha }}
@@ -334,27 +414,42 @@ jobs:
             --code-url "$GITHUB_SERVER_URL/$REPO/blob/$HEAD_SHA" \
             --report "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
 
-      # A push since the harness read the head makes this report stale: a
-      # push cancels pr.yml's own run, but a `/review` run, in a group of its
-      # own, ends here instead, and the push's run reviews the new head.
-      - name: Is the head still the head?
+      # Just before posting, two things can have changed. A push since the
+      # head job read the head makes this report stale: a push cancels
+      # pr.yml's own run, but a `/review` run, in a group of its own, ends
+      # here instead, and the push's run reviews the new head. And a
+      # `/review` may have posted a report on this head meanwhile: then a
+      # run that wasn't forced posts none, so each commit keeps one report
+      # unless the human asked for another.
+      - name: Still the head, and still unreported?
         id: current
-        if: ${{ needs.harness.result == 'success' }}
+        if: ${{ needs.harness.result == 'success' && (needs.harness.outputs.decision == 'review' || needs.harness.outputs.decision == 'too-large') }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           now="$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
-          if [[ "$now" == "$HEAD_SHA" ]]; then
-            echo "post=true" >>"$GITHUB_OUTPUT"
-          else
+          if [[ "$now" != "$HEAD_SHA" ]]; then
             echo "The PR moved on from $HEAD_SHA to $now: nothing is posted, and the new head's run reviews it."
             echo "post=false" >>"$GITHUB_OUTPUT"
+            exit 0
           fi
+          if [[ "$GITHUB_EVENT_NAME" != issue_comment ]]; then
+            gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]' | jq -s . >"$RUNNER_TEMP/reviews.json"
+            bash .studio/scripts/review-reports.sh --reviews "$RUNNER_TEMP/reviews.json" --app "$APP" \
+              --reported "$RUNNER_TEMP/reported.txt" --earlier "$RUNNER_TEMP/earlier.md"
+            if grep -qxF "$HEAD_SHA" "$RUNNER_TEMP/reported.txt"; then
+              echo "$HEAD_SHA got a review report while this run reviewed it: nothing more is posted."
+              echo "post=false" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "post=true" >>"$GITHUB_OUTPUT"
 
       # One review report, as a comment review on the PR's head commit, then
       # the check run. The marker names the commit it reviewed.
       - name: Post
-        if: ${{ needs.harness.result == 'success' && steps.current.outputs.post == 'true' }}
+        if: ${{ steps.current.outputs.post == 'true' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           CONCLUSION: ${{ steps.report.outputs.conclusion }}
@@ -372,13 +467,21 @@ jobs:
             gh api -X POST "repos/$REPO/check-runs" --input - --jq '"automated review: \(.conclusion), \(.html_url)"'
 
       - name: Failure comment
-        if: ${{ failure() || needs.harness.result != 'success' }}
+        if: ${{ failure() || needs.harness.result != 'success' || needs.harness.outputs.decision == 'checks-not-passed' }}
         uses: ./.studio/.github/actions/failure-comment
         with:
           token: ${{ steps.token.outputs.token }}
           number: ${{ github.event.pull_request.number || github.event.issue.number }}
           task: automated review
           reason: >-
-            ${{ needs.harness.result != 'success'
+            ${{ needs.head.result != 'success'
+              && format('Reading the PR and its checks ended {0}, so nothing was reviewed.', needs.head.result)
+              || needs.harness.outputs.decision == 'checks-not-passed'
+              && format('`/review` reviews only a commit whose baseline checks passed, and `checks / pnpm check` on {0} is {1}.', needs.head.outputs.head, needs.head.outputs.checks)
+              || needs.harness.result != 'success'
               && format('The harness job ended {0}: it gave no findings, so nothing was posted.', needs.harness.result)
               || 'Posting the review report failed.' }}
+          retry: >-
+            ${{ needs.harness.outputs.decision == 'checks-not-passed'
+              && 'Comment `/review` again once the checks pass, or push a fix: its own run is reviewed once its checks pass.'
+              || 'Re-run the failed jobs from the run''s page in Actions, or comment `/review`.' }}

@@ -6,26 +6,31 @@
 # Usage:
 #   scripts/review-gate.sh --event pull_request|issue_comment \
 #     --actor LOGIN --rerun-by LOGIN --human LOGIN --app LOGIN \
-#     --draft true|false --head SHA --reports FILE --diff FILE
+#     --draft true|false --head SHA --checks STATE --reports FILE --diff FILE
 #
 # --event is the run's event: pull_request for a push, issue_comment for
 # the human's `/review`, which forces a review. --actor is the event's actor,
 # --rerun-by whoever started this attempt. --reports lists the commits that
 # already have a review report, one SHA per line. --diff is the diff review
-# reads, from scripts/review-diff.sh.
+# reads, from scripts/review-diff.sh. --checks is the state of the head's
+# `checks / pnpm check`: success, failure, pending or missing. pr.yml's
+# review runs only after its checks pass; a `/review` reruns none, so it
+# reads the head's.
 #
 # Rules, in order:
 #   1. The actor check: a `/review` counts only from the human; any other
 #      event only from the human or the studio app, and a re-run only by
 #      them. Otherwise skip. With --human or --app empty, nobody is that one.
-#   2. A draft gets no review, unless `/review` forced it.
-#   3. One report per commit: a head with a report is skipped, unless
+#   2. A `/review` reviews only a head whose checks passed; otherwise
+#      checks-not-passed, which the post job says in a failure comment.
+#   3. A draft gets no review, unless `/review` forced it.
+#   4. One report per commit: a head with a report is skipped, unless
 #      `/review` forced it.
-#   4. A diff over LIMIT changed lines gets the "too large" note, forced or
+#   5. A diff over LIMIT changed lines gets the "too large" note, forced or
 #      not.
 #
 # Prints, for $GITHUB_OUTPUT:
-#   decision=review|skip|too-large
+#   decision=review|skip|too-large|checks-not-passed
 #   reason=<one line, for the run's log>
 #   changed=<the diff's changed lines>
 
@@ -36,7 +41,7 @@ LIMIT=1500
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
-event="" actor="" rerun_by="" human="" app="" draft="" head="" reports="" diff=""
+event="" actor="" rerun_by="" human="" app="" draft="" head="" checks="" reports="" diff=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --event) event="$2" ;;
@@ -46,6 +51,7 @@ while [[ $# -gt 0 ]]; do
     --app) app="$2" ;;
     --draft) draft="$2" ;;
     --head) head="$2" ;;
+    --checks) checks="$2" ;;
     --reports) reports="$2" ;;
     --diff) diff="$2" ;;
     *) die "unknown argument: $1" ;;
@@ -86,6 +92,10 @@ fi
 
 forced=false
 [[ "$event" == issue_comment ]] && forced=true
+
+if [[ "$forced" == true && "$checks" != success ]]; then
+  decide checks-not-passed "The baseline checks on $head are ${checks:-unknown}, not passed: /review reviews only a commit whose checks passed."
+fi
 
 # A draft gets no review unless the human asks for one.
 [[ "$forced" == true || "$draft" == false ]] || decide skip "The PR is a draft."
