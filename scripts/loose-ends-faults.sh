@@ -78,11 +78,11 @@ previous() {
 
 # ── Cases ──────────────────────────────────────────────────────────────────
 
+# The body opens with the date and the restart command.
 case_allow_nothing() {
   expected='**Refreshed 2026-12-09 06:00 UTC.** If that is more than a day ago, the clocks have stopped: run `scripts/wake.sh`'
   json='.total == 0 and (.kinds | length) == 13'
 }
-# The body opens with the date and the restart command.
 case_unbuilt_kinds_count_zero() {
   expected='| Sharpen held (not built yet) | 0 | – | 0 |
 | Ratchet skips (not built yet) | – | 0 | 0 |'

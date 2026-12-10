@@ -137,8 +137,9 @@ jobs:
           repositories: ${{ steps.issue.outputs.repo }}
           permission-issues: write
 
-      # The only step that writes: the issue, created only if missing,
-      # reopened and pinned if it isn't, then the Monday comment if due.
+      # The only step that writes: the issue, created only if missing and
+      # reopened if closed, the Monday comment if due, then the pin if it
+      # isn't pinned.
       - name: Post
         env:
           GH_TOKEN: ${{ steps.write.outputs.token }}
@@ -159,6 +160,12 @@ jobs:
             echo "Rewrote the loose-ends issue, #$NUMBER."
           fi
 
+          if [[ "$COMMENT" == yes ]]; then
+            gh issue comment "$NUMBER" -R "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+          fi
+
+          # Last, so a pin that fails, say with three issues pinned
+          # already, never stops the comment.
           # shellcheck disable=SC2016 # GraphQL variables, not the shell's
           issue="$(gh api graphql -f query='query($owner: String!, $name: String!, $number: Int!) {
               repository(owner: $owner, name: $name) { issue(number: $number) { id isPinned } } }' \
@@ -168,8 +175,4 @@ jobs:
             gh api graphql -f query='mutation($id: ID!) { pinIssue(input: {issueId: $id}) { issue { number } } }' \
               -f id="$(jq -r .id <<<"$issue")" >/dev/null
             echo "Pinned #$NUMBER."
-          fi
-
-          if [[ "$COMMENT" == yes ]]; then
-            gh issue comment "$NUMBER" -R "$REPO" --body-file "$RUNNER_TEMP/comment.md"
           fi
