@@ -99,6 +99,7 @@ jobs:
       head: ${{ steps.pr.outputs.head }}
       base: ${{ steps.pr.outputs.base }}
       draft: ${{ steps.pr.outputs.draft }}
+      fork: ${{ steps.pr.outputs.fork }}
       # A pull_request run's own checks passed, or it wouldn't run. A
       # `/review` whose checks step didn't answer reads as missing, so a gap
       # here ends at checks-not-passed, never at a review.
@@ -119,11 +120,16 @@ jobs:
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT_BASE: ${{ github.event.pull_request.base.ref }}
           EVENT_DRAFT: ${{ github.event.pull_request.draft }}
+          EVENT_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
+          # fork: the head is in another repo, or one since deleted.
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            printf 'head=%s\nbase=%s\ndraft=%s\n' "$EVENT_HEAD" "$EVENT_BASE" "$EVENT_DRAFT"
+            fork=true
+            [[ "$EVENT_HEAD_REPO" == "$REPO" ]] && fork=false
+            printf 'head=%s\nbase=%s\ndraft=%s\nfork=%s\n' "$EVENT_HEAD" "$EVENT_BASE" "$EVENT_DRAFT" "$fork"
           else
-            gh api "repos/$REPO/pulls/$PR" --jq '"head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"'
+            gh api "repos/$REPO/pulls/$PR" | jq -r --arg repo "$REPO" '
+              "head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)", "fork=\(.head.repo.full_name != $repo)"'
           fi | tee -a "$GITHUB_OUTPUT"
 
       - name: Studio app token
@@ -269,16 +275,20 @@ jobs:
           HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
           APP: ${{ vars.STUDIO_APP_LOGIN }}
           DRAFT: ${{ needs.head.outputs.draft }}
+          FORK: ${{ needs.head.outputs.fork }}
           HEAD_SHA: ${{ needs.head.outputs.head }}
           CHECKS: ${{ needs.head.outputs.checks }}
         run: |
           bash .studio/scripts/review-gate.sh --event "$EVENT" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
-            --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" --checks "$CHECKS" \
+            --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" --checks "$CHECKS" --fork "$FORK" \
             --reports "$RUNNER_TEMP/reported.txt" --diff .review/diff.txt | tee -a "$GITHUB_OUTPUT"
 
       # The pin and the instructions from the task definition: the model and
-      # effort in its front matter, the instructions after it. claude_args is
-      # split as shell words, so the schema, in single quotes, holds none.
+      # effort in its front matter, the instructions after it. Settings come
+      # from the runner's user only: the checkout is the PR's, and its
+      # `.claude/settings.json` could hold hooks, which run whatever the
+      # tools allow. claude_args is split as shell words, so the schema, in
+      # single quotes, holds none.
       - name: Task definition
         id: task
         if: ${{ steps.gate.outputs.decision == 'review' }}
@@ -298,7 +308,7 @@ jobs:
           fi
           delimiter="EOF-$(openssl rand -hex 16)"
           {
-            echo "args=--model $model --effort $effort --tools Read,Glob,Grep --allowedTools Read,Glob,Grep --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "args=--model $model --effort $effort --setting-sources user --tools Read,Glob,Grep --allowedTools Read,Glob,Grep --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
             echo "prompt<<$delimiter"
             awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
             echo "$delimiter"
