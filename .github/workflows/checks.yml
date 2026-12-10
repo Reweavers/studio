@@ -128,8 +128,7 @@ jobs:
           RESULTS: ${{ runner.temp }}/check-results
         run: |
           if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
-            AUTHOR="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .user.login)"
-            BRANCH="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.ref)"
+            { read -r AUTHOR; read -r BRANCH; } < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login, .head.ref')
           fi
           verdict="$RUNNER_TEMP/verdict.txt"
           status=0

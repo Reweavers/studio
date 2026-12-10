@@ -71,7 +71,8 @@ if [[ -n "$too_large" ]]; then
   {
     echo "## Automated review"
     echo
-    # 1,500 is scripts/review-gate.sh's LIMIT.
+    # 1,500 is scripts/review-gate.sh's LIMIT. review.yml tells a note from
+    # a review by "so it was not reviewed.": keep the two in step.
     echo "This PR changes $too_large lines, over the 1,500 one review covers well, so it was not reviewed."
     echo "Split it into smaller PRs: a push that brings this one under the limit gets a review."
   } >"$tmp"

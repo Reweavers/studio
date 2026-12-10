@@ -15,10 +15,12 @@ on:
   issue_comment:
     types: [created]
 
-# `/review` shares pr.yml's group for its PR, so a push cancels the review
-# of the old commit, and a `/review` replaces a run in progress. Every other
-# comment gets a group of its own and cancels nothing. A closed PR's
-# comments never join the group: a `/review` there can't cancel its destroy.
+# `/review` shares pr.yml's group for its PR, so a push, whose pr.yml run
+# cancels what is in progress, cancels the review of the old commit. A
+# `/review` itself cancels nothing: it waits for a running pr.yml run, so it
+# never stops a preview half-deployed or leaves the head's required checks
+# cancelled. Every other comment gets a group of its own. A closed PR's
+# comments never join the group, so they can't touch its destroy.
 concurrency:
   group: >-
     ${{ github.event.issue.pull_request && github.event.issue.state == 'open'
@@ -26,7 +28,7 @@ concurrency:
       && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
       && format('{0}-pr-{1}', github.repository, github.event.issue.number)
       || format('{0}-comment-{1}', github.repository, github.event.comment.id) }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
