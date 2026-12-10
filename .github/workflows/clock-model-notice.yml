@@ -8,6 +8,17 @@
 # studio PR that adds only that line. Until then it runs by hand, from main.
 # A dispatch by hand may give `since`, the changelog version to start after.
 #
+# #10's deliberate faults, in this order:
+# 1. Before the `schedule` line: dispatch with a `since` a few releases
+#    back that names a model. It opens the issue, which now holds the
+#    record every later run starts from.
+# 2. Dispatch again with the same `since`, the issue still open: it adds a
+#    comment, and opens no second issue.
+# 3. After the `schedule` line merges: rename the `studio-model-pin` label
+#    before the weekly run, so it finds no record and fails. The next
+#    loose-ends run lists it under "Failed runs with nowhere to comment",
+#    which counts scheduled runs only. Rename the label back.
+#
 # One concurrency group, without cancel-in-progress: a second run waits, and
 # then adds to the issue the first one opened.
 

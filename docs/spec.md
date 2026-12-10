@@ -342,7 +342,7 @@ Detail: *How does the human see the studio's loose ends?*.
 
 - **What stops the same report being filed twice?** The human sees the open issues, and explore's duplicate search catches what the human misses.
 
-**The model-change notice.** A weekly clock in the studio repo starts a model-free job that reads Claude Code's changelog for model names and "default". On a match the studio app opens a "Revisit the model pin" issue in the studio repo, quoting the lines. Its clock sits in its own small file like the other four, is switched on at wiring step 5 straight after the loose-ends clock, and is restarted by `wake`. It has no model, so it ignores `STUDIO_PAUSED`.
+**The model-change notice.** A weekly clock in the studio repo starts a model-free job that reads Claude Code's changelog for model names and "default". A line counts when it names a model family or a model id, or says "default" beside "model": bare "default" is in most releases. On a match the studio app opens a "Revisit the model pin" issue in the studio repo, quoting the lines. Its clock sits in its own small file like the other four, is switched on at wiring step 5 straight after the loose-ends clock, and is restarted by `wake`. It has no model, so it ignores `STUDIO_PAUSED`.
 
 - **What stops it filing twice?** The issue records the changelog version it covered, the next check starts from there, and it adds to an open issue instead of opening a second.
 

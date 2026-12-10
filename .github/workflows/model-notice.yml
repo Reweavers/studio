@@ -95,7 +95,7 @@ jobs:
           echo "Recorded: ${record:-none}, on #${read_from:-none}."
           since="${SINCE:-$record}"
           if [[ -z "$since" ]]; then
-            echo "::error::No issue labelled $LABEL records a covered version: dispatch the clock by hand with 'since', the changelog version to start after."
+            echo "::error::No issue labelled $LABEL records a covered version, and a run that finds nothing records none: dispatch the clock by hand with 'since', a changelog version old enough that the run finds a line and opens the issue."
             exit 1
           fi
           { echo "open=$open"; echo "since=$since"; } | tee -a "$GITHUB_OUTPUT"
@@ -124,10 +124,8 @@ jobs:
             gh issue comment "$OPEN" -R "$REPO" --body-file "$quote"
             exit 0
           fi
-          if ! gh label list -R "$REPO" --json name --jq '.[].name' --limit 500 | grep -qx "$LABEL"; then
-            gh label create "$LABEL" -R "$REPO" --color ededed \
-              --description "The model-change notice: revisit the model pin"
-          fi
+          gh label create "$LABEL" -R "$REPO" --force --color ededed \
+            --description "The model-change notice: revisit the model pin"
           {
             echo "Claude Code's changelog names a model or a default model in a release since this notice last looked. Decide whether the model and effort each task definition pins should move: a move is a studio PR. Close this issue when done; until then, later matches are added here."
             echo

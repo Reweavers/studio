@@ -81,7 +81,7 @@ case_model_name_quoted() {
 ~~~~'
 }
 
-# Started from an older version, as the deliberate fault is: the releases
+# Started from an older version, as #10's first deliberate fault is: the releases
 # since then are quoted, newest first, each under its own version.
 case_older_since_quotes_more() {
   since='2.1.8'

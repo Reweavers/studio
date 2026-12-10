@@ -48,7 +48,7 @@ trap 'rm -f "$tmp" "$tmp.count"' EXIT
 # in a block where nothing renders: no Markdown, no @mention, no #reference.
 # The lines past BUDGET characters are counted and left out, so the quote
 # with its intro stays under GitHub's 65,536 characters for a comment.
-awk -v since="$since" -v budget=60000 '
+awk -v since="$since" -v budget=60000 -v counted="$tmp.count" '
   # newer(A, B): A is a later version than B, comparing each dotted part
   # as a number.
   function newer(a, b,    x, y, n, m, i) {
@@ -74,6 +74,7 @@ awk -v since="$since" -v budget=60000 '
       if (shown != "") print "~~~~\n"
       print "**" version "**\n~~~~text"
       shown = version
+      used += length(version) + 16
     }
     print
     used += length($0) + 1
@@ -81,9 +82,9 @@ awk -v since="$since" -v budget=60000 '
   END {
     if (shown != "") print "~~~~"
     if (left) print "\n" left " more lines not quoted: https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md"
-    print count + 0 > "/dev/stderr"
+    print count + 0 > counted
   }
-' "$changelog" >"$tmp" 2>"$tmp.count"
+' "$changelog" >"$tmp"
 matched="$(cat "$tmp.count")"
 
 echo "covered=$covered"
