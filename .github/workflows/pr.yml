@@ -1,9 +1,9 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
 # prove the ratchet verdict, review's model-free scripts, the upgrade's
-# follow step and the loose-ends tally, and run the PR branch's checks
-# workflow against the project template. Once all of that passes,
-# automated review from main's review workflow, never the PR's own, so a PR
-# can't change what reviews it.
+# follow step, the loose-ends tally and the implementer's pick and posting
+# texts, and run the PR branch's checks workflow against the project
+# template. Once all of that passes, automated review from main's review
+# workflow, never the PR's own, so a PR can't change what reviews it.
 # Nothing deploys from here.
 
 name: pr
@@ -90,6 +90,17 @@ jobs:
           persist-credentials: false
       - run: scripts/loose-ends-faults.sh
 
+  # The implementer's pick of the next ticket, and its posting step's texts.
+  # Seconds long, so on every PR.
+  implementer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/implementer-faults.sh
+
   wait-for-runs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -114,7 +125,7 @@ jobs:
   # closes; the studio app's token, minted inside, posts. Coverage comes
   # from the `checks` job's template run.
   review:
-    needs: [actionlint, standards, ratchet-verdict, review-scripts, upgrade-follow, loose-ends, wait-for-runs, checks]
+    needs: [actionlint, standards, ratchet-verdict, review-scripts, upgrade-follow, loose-ends, implementer, wait-for-runs, checks]
     uses: Reweavers/studio/.github/workflows/review.yml@main
     permissions:
       contents: read

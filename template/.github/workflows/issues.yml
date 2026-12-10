@@ -1,0 +1,60 @@
+# Studio-owned: written by the studio, updated by its upgrade PRs. Change it
+# in the studio repo's `template/`, never here.
+#
+# Callers hold only triggers, concurrency, permissions and named secrets.
+#
+# The implementer starts when the human applies `ready-for-agent` to an
+# issue, when an agent PR (the studio app's) merges or closes and frees a
+# slot under the cap, and on a dispatch with `task: implementer`: the one a
+# finished run sends while labelled issues remain, or the human's by hand.
+# Every run takes the oldest issue labelled `ready-for-agent`, whichever
+# event started it. Any other label, and any other PR, starts no job.
+
+name: issues
+
+on:
+  issues:
+    types: [labeled]
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: The task to run.
+        type: choice
+        options: [implementer]
+        default: implementer
+
+# One implementer group per project, never cancelled: a run always finishes
+# and releases its claim, and GitHub keeps only the newest waiting run,
+# which takes the oldest labelled issue as any other would. Every other
+# event gets a group of its own and touches nothing.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
+      || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
+      || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer')
+      && format('{0}-implementer', github.repository)
+      || format('{0}-issues-{1}', github.repository, github.run_id) }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # The OAuth token and the studio app's key only. Its own token reads the
+  # code, the issues and the PRs; the studio app's tokens, minted inside,
+  # claim, post and dispatch the next run.
+  implementer:
+    if: >-
+      github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
+      || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
+      || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
+    uses: Reweavers/studio/.github/workflows/implementer.yml@main
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
