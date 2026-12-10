@@ -40,7 +40,7 @@ cases=(
   allow_earlier_fixed_and_standing allow_earlier_defused refuse_bad_earlier_status
   refuse_missing_earlier too_large_note
   allow_coverage_of_changed_lines allow_coverage_in_subfolder allow_coverage_none_measured
-  allow_coverage_unknown coverage_kept_with_blocking
+  allow_coverage_unknown coverage_kept_with_blocking allow_coverage_exact_path_wins
   diff_code_kept diff_lockfiles_dropped diff_generated_dropped diff_pin_bump_dropped
   diff_new_dependency_kept diff_dependency_moved_kept diff_script_change_kept
   diff_node_version_dropped
@@ -228,6 +228,18 @@ case_allow_coverage_in_subfolder() {
   expected='2 of the 4 the unit tests measure ran (50%).
 
 - `template/src/a.ts`: lines 4–5 never ran'
+}
+# An exact path beats a suffix match, whatever order awk visits them in:
+# here every other match never ran.
+case_allow_coverage_exact_path_wins() {
+  local lcov dir
+  lcov=$'TN:\nSF:template/src/a.ts\nDA:2,1\nDA:3,1\nDA:4,1\nDA:5,1\nend_of_record\n'
+  for dir in a b c d e f g h; do
+    lcov+=$'SF:src/a.ts\nDA:2,0\nend_of_record\n'"SF:$dir/template/src/a.ts"$'\nDA:2,0\nend_of_record\n'
+  done
+  with
+  coverage_of "${A_DIFF//src\/a.ts/template/src/a.ts}" "$lcov"
+  expected='4 of the 4 the unit tests measure ran (100%).'
 }
 case_allow_coverage_none_measured() {
   with

@@ -99,7 +99,10 @@ jobs:
       head: ${{ steps.pr.outputs.head }}
       base: ${{ steps.pr.outputs.base }}
       draft: ${{ steps.pr.outputs.draft }}
-      checks: ${{ steps.checks.outputs.checks || 'success' }}
+      # A pull_request run's own checks passed, or it wouldn't run. A
+      # `/review` whose checks step didn't answer reads as missing, so a gap
+      # here ends at checks-not-passed, never at a review.
+      checks: ${{ steps.checks.outputs.checks || (github.event_name == 'pull_request' && 'success' || 'missing') }}
     env:
       REPO: ${{ github.repository }}
     steps:
@@ -158,7 +161,8 @@ jobs:
           echo "checks=$state" | tee -a "$GITHUB_OUTPUT"
           if [[ "$state" == success ]]; then
             suite="$(jq -r .check_suite.id <<<"$check")"
-            run="$(gh api "repos/$REPO/actions/runs?check_suite_id=$suite" --jq '.workflow_runs[0].id // empty')"
+            # Coverage is optional: a failed lookup only means it isn't known.
+            run="$(gh api "repos/$REPO/actions/runs?check_suite_id=$suite" --jq '.workflow_runs[0].id // empty' || true)"
             if [[ -n "$run" ]] && gh run download "$run" -R "$REPO" -n coverage -D "$RUNNER_TEMP/coverage"; then
               echo "Coverage from run $run."
               echo "coverage=true" >>"$GITHUB_OUTPUT"
@@ -491,4 +495,6 @@ jobs:
           retry: >-
             ${{ needs.harness.outputs.decision == 'checks-not-passed'
               && 'Comment `/review` again once the checks pass, or push a fix: its own run is reviewed once its checks pass.'
-              || 'Re-run the failed jobs from the run''s page in Actions, or comment `/review`.' }}
+              || github.event_name == 'issue_comment'
+              && 'Re-run the failed jobs from the run''s page in Actions, or comment `/review` again.'
+              || 'Re-run the failed jobs from the run''s page in Actions.' }}
