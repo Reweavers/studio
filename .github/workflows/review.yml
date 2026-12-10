@@ -103,18 +103,25 @@ jobs:
     env:
       REPO: ${{ github.repository }}
     steps:
-      # A pull_request event carries the head; a `/review` comment carries
-      # only the PR's number, so it is read now: the current commit the
-      # comment asks about.
+      # A pull_request run reviews its own event's commit, the one whose
+      # checks passed in this run, even when re-run after a newer push: the
+      # post job then finds the head moved on and posts nothing. A `/review`
+      # comment carries only the PR's number, so its head is read now: the
+      # current commit the comment asks about.
       - name: The PR
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT_BASE: ${{ github.event.pull_request.base.ref }}
+          EVENT_DRAFT: ${{ github.event.pull_request.draft }}
         run: |
-          gh api "repos/$REPO/pulls/$PR" --jq '
-            "head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"
-          ' | tee -a "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            printf 'head=%s\nbase=%s\ndraft=%s\n' "$EVENT_HEAD" "$EVENT_BASE" "$EVENT_DRAFT"
+          else
+            gh api "repos/$REPO/pulls/$PR" --jq '"head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"'
+          fi | tee -a "$GITHUB_OUTPUT"
 
       - name: Studio app token
         id: token
