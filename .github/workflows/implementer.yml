@@ -1,0 +1,537 @@
+# The implementer, reusable. Every project's `issues.yml` calls it at
+# `@main`: when the human applies `ready-for-agent` to an issue, when an
+# agent PR merges or closes, and on the dispatch with `task: implementer`
+# that a finished run sends, or the human sends by hand. It respects
+# STUDIO_PAUSED: the pick checks it before anything is claimed, and a
+# paused run skips cleanly.
+#
+# Four jobs, so the model never holds a token that can post:
+#
+# - `pick`: model-free. It reads the open issues labelled `ready-for-agent`
+#   and the open PRs, with the run's own token, and scripts/implementer-pick.sh
+#   decides: the actor check, STUDIO_PAUSED, the cap of 1 open agent PR
+#   (every PR the studio app opened, whichever task opened it), then the
+#   oldest labelled issue that no open PR closes. At the cap, paused or with
+#   nothing to take, the run skips and every ticket keeps its label. On a
+#   take, a studio app token narrowed to Issues write swaps the label for
+#   `agent-working`: the claim, which lasts only as long as the run.
+# - `harness`: model-free steps check out the project's main on
+#   `studio/<issue-number>-<slug>`, install it, and gather what the model
+#   reads: the issue with only the human's and the studio app's comments.
+#   Then Claude Code, through the Claude Code GitHub Action in automation
+#   mode, with a 60-minute timeout, builds it until `pnpm check` passes,
+#   reading `AGENTS.md`, the standards and the code, and answers `built` or
+#   `needs-info`. Its only GitHub token is the run's own, which can't
+#   write, and the checkout keeps no credentials: it never pushes or posts.
+#   Model-free steps then run `pnpm check` (main's scripts/check.sh) and
+#   commit the working tree as the studio app, into a bundle for `post`. A
+#   change to a workflow, which no model may make, fails the run.
+# - `post`: model-free, the only job that writes to the project. A studio app
+#   token narrowed to Contents, Pull requests and Issues write. On `built`,
+#   it pushes the branch and opens the PR with "Closes #n", the model's
+#   summary and what it was unsure of, ready if `pnpm check` passed, or else
+#   a draft labelled `ready-for-human`, which review skips; then it removes
+#   `agent-working`. On `needs-info`, no PR: the questions go on the issue
+#   and the label becomes `needs-info`. On a failure anywhere after the
+#   claim, cancelling included, it removes `agent-working` and posts the
+#   studio's failure comment on the issue. Nothing retries: the human
+#   re-applies `ready-for-agent`.
+# - `next`: after a run that opened a PR or asked its questions, while any
+#   issue is labelled `ready-for-agent`, it dispatches `issues.yml` with
+#   `task: implementer`, with a studio app token narrowed to Actions write.
+#   A run that skipped or failed dispatches nothing, so the queue can't
+#   loop, and a failure that would fail every ticket (the subscription's
+#   limit, say) stops at one.
+#
+# Duplicate work: the caller's one implementer concurrency group per
+# project, never cancelled; GitHub keeps one waiting run, the newest, and
+# each run takes the oldest labelled issue anyway. The claim, and skipping
+# an issue that an open PR closes.
+#
+# The task definition, tasks/implementer/, the standards and the scripts
+# are read from the studio repo at this workflow's own commit
+# (job.workflow_sha), so they always match this wiring.
+#
+# The actor check: a run starts only when the event's actor, and whoever
+# re-ran it, is the human or the studio app; applying `ready-for-agent`
+# counts only from the human. Named by the organisation variables
+# STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN.
+#
+# It receives the OAuth token and the studio app's key, and nothing else:
+# the caller passes both by name. The caller's job must grant the run's own
+# token Contents, Issues and Pull requests read.
+
+name: implementer
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
+        required: true
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the claim, posting and dispatch, never the harness."
+        required: true
+
+permissions:
+  contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the pick an empty list.
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+
+jobs:
+  pick:
+    name: pick
+    # Who may start a run; scripts/implementer-pick.sh checks again, with
+    # the rest.
+    if: >-
+      (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+      pull-requests: read
+    outputs:
+      claimed: ${{ steps.claim.outputs.claimed }}
+      issue: ${{ steps.pick.outputs.issue }}
+      title: ${{ steps.pick.outputs.title }}
+      branch: ${{ steps.pick.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: scripts/implementer-pick.sh
+          sparse-checkout-cone-mode: false
+
+      # The open issues labelled `ready-for-agent`, and the open PRs with
+      # their authors and the issues they close.
+      - name: The queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate -X GET "repos/$REPO/issues" -f labels=ready-for-agent -f state=open -f per_page=100 \
+            --jq '.[] | select(.pull_request == null) | {number, title, created: .created_at}' | jq -s . >"$RUNNER_TEMP/issues.json"
+          # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+          query='query($owner: String!, $name: String!) {
+            repository(owner: $owner, name: $name) {
+              pullRequests(states: OPEN, first: 100) {
+                pageInfo { hasNextPage }
+                nodes { number author { login } closingIssuesReferences(first: 50) { nodes { number } } }
+              }
+            }
+          }'
+          gh api graphql -f query="$query" -f owner="${REPO%%/*}" -f name="${REPO#*/}" \
+            --jq '.data.repository.pullRequests' >"$RUNNER_TEMP/open.json"
+          if jq -e .pageInfo.hasNextPage "$RUNNER_TEMP/open.json" >/dev/null; then
+            echo "::warning::$REPO has over 100 open PRs: only the first 100 are read."
+          fi
+          jq '[.nodes[] | {number, author: (.author.login // ""), closes: [.closingIssuesReferences.nodes[].number]}]' \
+            "$RUNNER_TEMP/open.json" >"$RUNNER_TEMP/prs.json"
+          echo "Labelled ready-for-agent: $(jq -r 'map("#\(.number)") | join(", ") | if . == "" then "none" else . end' "$RUNNER_TEMP/issues.json")"
+          echo "Open PRs: $(jq -r 'map("#\(.number) by \(.author)") | join(", ") | if . == "" then "none" else . end' "$RUNNER_TEMP/prs.json")"
+
+      - name: Pick
+        id: pick
+        env:
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          PAUSED: ${{ vars.STUDIO_PAUSED }}
+        run: |
+          bash .studio/scripts/implementer-pick.sh --event "$GITHUB_EVENT_NAME" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
+            --human "$HUMAN" --app "$APP" --paused "$PAUSED" \
+            --issues "$RUNNER_TEMP/issues.json" --prs "$RUNNER_TEMP/prs.json" | tee "$RUNNER_TEMP/pick.txt"
+          cat "$RUNNER_TEMP/pick.txt" >>"$GITHUB_OUTPUT"
+          echo "**Implementer:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Studio app token
+        id: token
+        if: ${{ steps.pick.outputs.decision == 'take' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+
+      # The claim. Last, so a run that fails before it leaves the label alone.
+      - name: Claim
+        id: claim
+        if: ${{ steps.pick.outputs.decision == 'take' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ISSUE: ${{ steps.pick.outputs.issue }}
+        run: |
+          gh issue edit "$ISSUE" -R "$REPO" --remove-label ready-for-agent --add-label agent-working
+          echo "claimed=true" >>"$GITHUB_OUTPUT"
+
+  harness:
+    name: harness
+    needs: pick
+    if: ${{ needs.pick.outputs.claimed == 'true' }}
+    runs-on: ubuntu-latest
+    # The harness step's 60 minutes, two runs of `pnpm check` and the install.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      base: ${{ steps.read.outputs.base }}
+      checks: ${{ steps.check.outputs.checks }}
+      refused: ${{ steps.commit.outputs.refused }}
+    env:
+      ISSUE: ${{ needs.pick.outputs.issue }}
+      BRANCH: ${{ needs.pick.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # The task definition and the standards, at this workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            tasks/implementer
+            standards
+          sparse-checkout-cone-mode: false
+
+      # Model-free. The issue, and only the human's and the studio app's
+      # comments on it; nobody else's. The branch, from main.
+      - name: What the implementer reads
+        id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
+          mkdir -p .implementer
+          printf '.implementer/\n.studio/\n' >>.git/info/exclude
+          gh api "repos/$REPO/issues/$ISSUE" >"$RUNNER_TEMP/issue.json"
+          gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" --jq '.[]' | jq -s . >"$RUNNER_TEMP/comments.json"
+          jq -r --slurpfile comments "$RUNNER_TEMP/comments.json" --arg human "$HUMAN" --arg app "$APP" '
+            def lower: ascii_downcase;
+            "# Ticket #\(.number): \(.title)\n\n\(.body // "(no description)")\n",
+            ($comments[0][]
+              | select(($human != "" and (.user.login | lower) == ($human | lower))
+                  or ($app != "" and (.user.login | lower) == ($app | lower)))
+              | "## Comment by \(if (.user.login | lower) == ($human | lower) then "the human" else "the studio app" end), \(.created_at)\n\n\(.body)\n")
+          ' "$RUNNER_TEMP/issue.json" >.implementer/issue.md
+          echo "The implementer reads #$ISSUE and $(grep -c '^## Comment by' .implementer/issue.md || true) comments."
+          git switch -q -c "$BRANCH"
+          echo "base=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # The pin and the instructions from the task definition: the model and
+      # effort in its front matter, the instructions after it. Settings come
+      # from the runner's user only, never the checkout's `.claude/`, and no
+      # MCP server: the project's `.mcp.json` names its dev server's.
+      - name: Task definition
+        id: task
+        run: |
+          task=.studio/tasks/implementer/task.md
+          front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
+          model="$(sed -n 's/^model: *//p' <<<"$front")"
+          effort="$(sed -n 's/^effort: *//p' <<<"$front")"
+          if [[ -z "$model" || -z "$effort" ]]; then
+            echo "::error::$task's front matter must name a model and an effort."
+            exit 1
+          fi
+          schema="$(jq -c . .studio/tasks/implementer/outcome.schema.json)"
+          if [[ "$schema" == *"'"* ]]; then
+            echo "::error::tasks/implementer/outcome.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            exit 1
+          fi
+          tools=Read,Glob,Grep,Edit,Write,Bash
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "args=--model $model --effort $effort --setting-sources user --tools $tools --allowedTools $tools --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "prompt<<$delimiter"
+            awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
+            echo "$delimiter"
+          } >>"$GITHUB_OUTPUT"
+          echo "The implementer runs $model at $effort effort."
+
+      # The model edits files and runs commands, `pnpm check` among them; its
+      # code runs in the checks anyway. It holds no token that writes: the
+      # run's own can only read, and the checkout kept no credentials.
+      # allowed_bots lets the action run when the studio app dispatched the
+      # run: the actor check above already decided who may start one.
+      - name: Harness
+        id: harness
+        timeout-minutes: 60
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          prompt: ${{ steps.task.outputs.prompt }}
+          claude_args: ${{ steps.task.outputs.args }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
+
+      - name: Outcome file
+        id: outcome
+        env:
+          OUTCOME: ${{ steps.harness.outputs.structured_output }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/implementer"
+          printf '%s\n' "$OUTCOME" >"$RUNNER_TEMP/implementer/outcome.json"
+          outcome="$(jq -r 'if type == "object" then .outcome // empty else empty end' "$RUNNER_TEMP/implementer/outcome.json" 2>/dev/null || true)"
+          if [[ -z "$outcome" ]]; then
+            echo "::error::The harness step gave no outcome."
+            exit 1
+          fi
+          echo "The harness step answered $outcome."
+          echo "outcome=$outcome" >>"$GITHUB_OUTPUT"
+
+      # Model-free: `pnpm check` as main's scripts/check.sh has it, which the
+      # model can't have changed, on the branch as the model left it.
+      - name: pnpm check
+        id: check
+        if: ${{ steps.outcome.outputs.outcome == 'built' }}
+        env:
+          BASE: ${{ steps.read.outputs.base }}
+        run: |
+          git show "$BASE:scripts/check.sh" >"$RUNNER_TEMP/check.sh"
+          if bash "$RUNNER_TEMP/check.sh"; then
+            echo "checks=passed" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::pnpm check failed: the PR opens as a draft for the human."
+            echo "checks=failed" >>"$GITHUB_OUTPUT"
+          fi
+
+      # Model-free: the working tree as one commit by the studio app on the
+      # branch, whatever the model did to git, and as a bundle for `post`.
+      # No hook runs. A change to a workflow is refused: no model changes CI,
+      # and the posting token couldn't push it.
+      - name: Commit
+        id: commit
+        if: ${{ steps.outcome.outputs.outcome == 'built' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.read.outputs.base }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          TITLE: ${{ needs.pick.outputs.title }}
+        run: |
+          rm -rf .implementer .studio
+          git reset -q --soft "$BASE"
+          git add -A
+          if git diff --cached --quiet "$BASE"; then
+            echo "refused=The harness step answered built, but changed no file." >>"$GITHUB_OUTPUT"
+            echo "::error::The harness step answered built, but changed no file."
+            exit 1
+          fi
+          workflows="$(git diff --cached --name-only "$BASE" -- .github/workflows)"
+          if [[ -n "$workflows" ]]; then
+            echo "refused=The model changed a workflow, which no model may: ${workflows//$'\n'/, }." >>"$GITHUB_OUTPUT"
+            echo "::error::The model changed a workflow, which no model may: ${workflows//$'\n'/, }."
+            exit 1
+          fi
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+          git -c core.hooksPath=/dev/null -c user.name="$APP" -c user.email="$email" \
+            commit -q --no-verify -m "$TITLE" -m "For #$ISSUE, by the implementer."
+          git update-ref "refs/heads/$BRANCH" HEAD
+          git bundle create "$RUNNER_TEMP/implementer/branch.bundle" "$BASE..refs/heads/$BRANCH"
+          git show --stat --format='%h %s' HEAD
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: implementer
+          path: ${{ runner.temp }}/implementer/
+          retention-days: 7
+          if-no-files-found: error
+
+  post:
+    name: post
+    needs: [pick, harness]
+    # After a claim, whatever happened to the harness, cancelling included:
+    # the claim lasts only as long as the run.
+    if: ${{ always() && needs.pick.outputs.claimed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      posted: ${{ steps.posted.outputs.posted }}
+    env:
+      ISSUE: ${{ needs.pick.outputs.issue }}
+      BRANCH: ${{ needs.pick.outputs.branch }}
+      TITLE: ${{ needs.pick.outputs.title }}
+    steps:
+      # always(): in a cancelled run too, which must still release its claim.
+      - name: Studio app token
+        id: token
+        if: ${{ always() }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      # The text script and the failure comment, at this workflow's own commit.
+      - if: ${{ always() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/implementer-post.sh
+            .github/actions/failure-comment
+          sparse-checkout-cone-mode: false
+
+      - if: ${{ needs.harness.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: implementer
+          path: ${{ runner.temp }}/implementer
+
+      - name: Texts
+        id: text
+        if: ${{ needs.harness.result == 'success' }}
+        env:
+          CHECKS: ${{ needs.harness.outputs.checks || 'failed' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          bash .studio/scripts/implementer-post.sh --outcome "$RUNNER_TEMP/implementer/outcome.json" --issue "$ISSUE" \
+            --checks "$CHECKS" --run-url "$RUN_URL" --text "$RUNNER_TEMP/text.md" | tee -a "$GITHUB_OUTPUT"
+
+      # The commit the bundle needs: main as the harness branched from it.
+      - if: ${{ steps.text.outputs.outcome == 'built' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.harness.outputs.base }}
+          path: project
+          persist-credentials: false
+
+      # The branch, then the PR: ready, or a draft for the human labelled
+      # `ready-for-human`. A rebuilt branch replaces one a run left behind;
+      # an open PR from it, which a re-run of this job finds, is updated.
+      - name: Open the PR
+        if: ${{ steps.text.outputs.outcome == 'built' }}
+        working-directory: project
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DRAFT: ${{ steps.text.outputs.draft }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          git fetch -q "$RUNNER_TEMP/implementer/branch.bundle" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          git -c http.extraheader="AUTHORIZATION: basic $basic" push -q --force \
+            "https://github.com/$REPO.git" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          number="$(gh pr list -R "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" -R "$REPO" --title "$TITLE" --body-file "$RUNNER_TEMP/text.md"
+            echo "PR #$number updated." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            draft=()
+            [[ "$DRAFT" == true ]] && draft=(--draft --label ready-for-human)
+            url="$(gh pr create -R "$REPO" --base "$DEFAULT_BRANCH" --head "$BRANCH" \
+              --title "$TITLE" --body-file "$RUNNER_TEMP/text.md" "${draft[@]}")"
+            echo "PR opened: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          gh issue edit "$ISSUE" -R "$REPO" --remove-label agent-working
+
+      - name: Ask the questions
+        if: ${{ steps.text.outputs.outcome == 'needs-info' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          gh issue comment "$ISSUE" -R "$REPO" --body-file "$RUNNER_TEMP/text.md"
+          gh issue edit "$ISSUE" -R "$REPO" --remove-label agent-working --add-label needs-info
+          echo "#$ISSUE: questions asked, labelled needs-info." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Posted
+        id: posted
+        if: ${{ steps.text.outputs.outcome != '' }}
+        run: echo "posted=true" >>"$GITHUB_OUTPUT"
+
+      # The claim released, then the failure comment, so the comment is the
+      # issue's latest word.
+      - name: Release the claim
+        if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: gh issue edit "$ISSUE" -R "$REPO" --remove-label agent-working
+
+      - name: Failure comment
+        if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
+        uses: ./.studio/.github/actions/failure-comment
+        with:
+          token: ${{ steps.token.outputs.token }}
+          number: ${{ needs.pick.outputs.issue }}
+          task: The implementer
+          reason: >-
+            ${{ needs.harness.outputs.refused
+              || needs.harness.result != 'success'
+              && format('The harness job ended {0}, so no PR was opened. `agent-working` is removed.', needs.harness.result)
+              || 'Posting the PR or the questions failed. `agent-working` is removed; a branch may have been pushed.' }}
+          retry: Apply `ready-for-agent` again to start a new run.
+
+      # The failure comment ran: the run is red.
+      - if: ${{ always() && steps.posted.outputs.posted != 'true' }}
+        run: exit 1
+
+  next:
+    name: next
+    needs: [pick, post]
+    if: ${{ needs.post.outputs.posted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    steps:
+      - name: Labelled issues left
+        id: left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          left="$(gh api --paginate -X GET "repos/$REPO/issues" -f labels=ready-for-agent -f state=open -f per_page=100 \
+            --jq '.[] | select(.pull_request == null) | .number' | wc -l | tr -d ' ')"
+          echo "Issues labelled ready-for-agent: $left"
+          echo "left=$left" >>"$GITHUB_OUTPUT"
+
+      - name: Studio app token
+        id: token
+        if: ${{ steps.left.outputs.left != '0' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
+      # It waits in the implementer's concurrency group until this run ends.
+      - name: Dispatch the next run
+        if: ${{ steps.left.outputs.left != '0' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run issues.yml -R "$REPO" --ref "$DEFAULT_BRANCH" -f task=implementer

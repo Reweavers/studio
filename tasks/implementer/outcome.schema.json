@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "summary", "unsure", "questions"],
+  "properties": {
+    "outcome": {
+      "enum": ["built", "needs-info"],
+      "description": "built: the change is in the working tree. needs-info: the ticket can not be built as it stands, and the working tree is left as it was."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "built: what the change does and how, for the PR description, in a short paragraph or a few bullets. needs-info: why the ticket can not be built as it stands, in one or two sentences."
+    },
+    "unsure": {
+      "type": "array",
+      "description": "built: each thing you were unsure about or decided without the ticket saying, one line each, for the human to check. Empty when there is none, and for needs-info.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "questions": {
+      "type": "array",
+      "description": "needs-info: the questions the human must answer before the ticket can be built, one each. Empty for built.",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}
