@@ -1,8 +1,9 @@
 # The studio repo's own PRs: lint every workflow, check the standards index,
 # prove the ratchet verdict, review's model-free scripts, the upgrade's
-# follow step and the loose-ends tally, and run the PR branch's checks workflow against the project
-# template. Once all of that passes, automated review from main's review
-# workflow, never the PR's own, so a PR can't change what reviews it.
+# follow step and the loose-ends tally, and run the PR branch's checks
+# workflow against the project template. Once all of that passes,
+# automated review from main's review workflow, never the PR's own, so a PR
+# can't change what reviews it.
 # Nothing deploys from here.
 
 name: pr

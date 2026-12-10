@@ -49,7 +49,7 @@
 #       "scheduled_failures": [ { "url", "title", "created" } ],
 #       "alerts": [ { "url", "title", "created" } ],
 #       projects only:
-#       "issue_runs": <issues.yml runs queued or in progress>,
+#       "issue_runs": <issues.yml runs queued, waiting or in progress>,
 #       "behind": null | { "since": "<oldest studio commit it lacks>" | null } } ] }
 #
 # Every time is ISO 8601 in UTC to the second, as GitHub gives it.
@@ -122,7 +122,7 @@ jq --arg app "$app" --arg human "$human" --arg expires "$expires" --arg now "$no
   | ($today - ((($weekday + 6) % 7) * day)) as $monday
   | ($monday | todate[0:10]) as $week
   | def age: ($t - (. | secs)) / day | floor;
-    # A login, as GraphQL gives a bot (`slug`) or REST does (`slug[bot]`).
+    # A login, as GraphQL gives an app (`slug`) or REST does (`slug[bot]`).
     def bare: (. // "") | ascii_downcase | sub("\\[bot\\]$"; "");
     ($app | bare) as $slug
   | def by_app: $slug != "" and bare == $slug;
