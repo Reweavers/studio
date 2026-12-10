@@ -9,6 +9,9 @@
 # finished job's check run "in progress" for good, which hangs
 # `gh pr checks --watch`, while the run around it reports completed.
 #
+# It leaves out a comment's runs, which GitHub files under the default
+# branch's latest commit whatever PR they work on.
+#
 # It also waits for, prints and counts the commit's check runs that no
 # Actions job owns, such as `automated review`, which the review's post job
 # creates with the API, already completed. No workflow run reports those.
@@ -30,11 +33,13 @@ repo="$1" timeout_minutes="${3:-30}"
 sha="$(gh api "repos/$repo/commits/$2" -q .sha)"
 poll="${WAIT_FOR_RUNS_POLL:-15}"
 
-# One line per workflow run: id, status, conclusion, name, event, url.
+# One line per workflow run: id, status, conclusion, name, event, url. A
+# comment's run is left out: GitHub files it under the default branch's
+# latest commit, but a `/review` checks and reviews a PR, not this commit.
 runs() {
   gh run list -R "$repo" --commit "$sha" -L 100 \
     --json databaseId,workflowName,event,status,conclusion,url \
-    -q 'sort_by(.databaseId)[] | [.databaseId, .status, .conclusion, .workflowName, .event, .url] | @tsv'
+    -q 'map(select(.event != "issue_comment")) | sort_by(.databaseId)[] | [.databaseId, .status, .conclusion, .workflowName, .event, .url] | @tsv'
 }
 
 # The same, for check runs no Actions job owns; the API's default filter

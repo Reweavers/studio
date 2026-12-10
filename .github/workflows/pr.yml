@@ -91,6 +91,9 @@ jobs:
   # pick it up from main.
   checks:
     uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+      pull-requests: read
     with:
       working-directory: template
       # Studio PRs change studio-owned template files by design, and the

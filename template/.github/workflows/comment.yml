@@ -15,26 +15,26 @@ on:
   issue_comment:
     types: [created]
 
-# `/review` shares pr.yml's group for its PR, so a push, whose pr.yml run
-# cancels what is in progress, cancels the review of the old commit. A
-# `/review` itself cancels nothing: it waits for a running pr.yml run, so it
-# never stops a preview half-deployed or leaves the head's required checks
-# cancelled. Every other comment gets a group of its own. A closed PR's
-# comments never join the group, so they can't touch its destroy.
+# `/review` has a group of its own per PR, apart from pr.yml's, so it never
+# cancels or replaces a pr.yml run: not a preview half-deployed, not a
+# destroy waiting for one. A second `/review` replaces the first. A push
+# still stops a `/review`'s review: review.yml posts nothing once the PR's
+# head has moved on, and the push's own run reviews the new head. Every
+# other comment gets a group of its own and touches nothing.
 concurrency:
   group: >-
     ${{ github.event.issue.pull_request && github.event.issue.state == 'open'
       && github.event.comment.body == '/review'
       && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
-      && format('{0}-pr-{1}', github.repository, github.event.issue.number)
+      && format('{0}-review-{1}', github.repository, github.event.issue.number)
       || format('{0}-comment-{1}', github.repository, github.event.comment.id) }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  # No secrets.
+  # No secrets. Its own token reads the PR, which the comment only names.
   checks:
     if: >-
       github.event.issue.pull_request && github.event.issue.state == 'open'
@@ -42,6 +42,9 @@ jobs:
       && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
       && github.actor == vars.STUDIO_HUMAN_LOGIN
     uses: Reweavers/studio/.github/workflows/checks.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
 
   # Automated review once the checks pass, as in pr.yml: the OAuth token and
   # the studio app's key only.

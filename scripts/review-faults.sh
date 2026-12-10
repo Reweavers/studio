@@ -15,6 +15,10 @@
 # - Whether a commit gets reviewed, scripts/review-gate.sh: a case `gate_*`
 #   gives the event, its actors, the head commit's earlier reports, the
 #   draft flag and a diff of some size, and the decision must be $decision.
+# - The PR's earlier reports, scripts/review-reports.sh: a case `reports_*`
+#   gives the PR's reviews, and the commits that count as reported must be
+#   $reported, and earlier.md, the last report that is a review, must
+#   contain $expected and not $unexpected.
 #
 # Usage: scripts/review-faults.sh [case ...]   (default: every case)
 
@@ -24,13 +28,14 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 report_script="$studio_root/scripts/review-report.sh"
 diff_script="$studio_root/scripts/review-diff.sh"
 gate_script="$studio_root/scripts/review-gate.sh"
+reports_script="$studio_root/scripts/review-reports.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/review-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 cases=(
   allow_no_findings allow_suggestion_and_lesson blocking_fails blocking_among_others
   allow_upstream_link allow_no_standard_yet allow_unknown_standard allow_upstream_not_https
-  allow_mention_defused allow_marker_defused allow_path_outside_repo
+  allow_mention_defused allow_marker_defused allow_note_marker_defused allow_path_outside_repo
   refuse_not_json refuse_bad_severity refuse_missing_why refuse_bad_line
   allow_earlier_fixed_and_standing allow_earlier_defused refuse_bad_earlier_status
   refuse_missing_earlier too_large_note
@@ -47,6 +52,8 @@ cases=(
   gate_other_commit_reviewed gate_at_limit_reviewed gate_too_large
   gate_too_large_on_review_comment gate_too_large_noted_commit_skipped
   gate_removed_comment_lines_counted
+  reports_none reports_only_the_apps reports_note_counts_as_reported
+  reports_earlier_skips_note reports_phrase_in_review_kept reports_unset_app_counts_none
 )
 
 STANDARDS_URL='https://github.com/Reweavers/studio/blob/abc123/standards'
@@ -123,6 +130,12 @@ case_allow_marker_defused() {
   expected='&lt;!-- studio:failure -->'
   unexpected='<!-- studio:failure'
 }
+# Nor the "too large" note's marker, which tells a note from a review.
+case_allow_note_marker_defused() {
+  with "$(finding suggestion '.why = "x\n<!-- studio:too-large -->"')"
+  expected='&lt;!-- studio:too-large -->'
+  unexpected='<!-- studio:too-large'
+}
 case_allow_path_outside_repo() {
   with "$(finding suggestion '.path = "../../etc/passwd"')"
   expected="at \`../../etc/passwd:3\`"
@@ -157,7 +170,10 @@ case_refuse_missing_earlier() {
 case_too_large_note() {
   report_args=(--too-large 2400)
   want=neutral
-  expected='This PR changes 2400 lines, over the 1,500 one review covers well, so it was not reviewed.'
+  expected='<!-- studio:too-large -->
+## Automated review
+
+This PR changes 2400 lines, over the 1,500 one review covers well, so it was not reviewed.'
 }
 # Coverage of the changed lines, from the diff review read and the line
 # coverage the baseline checks uploaded. Reported, never gated.
@@ -362,6 +378,57 @@ case_gate_too_large_noted_commit_skipped() { gate changed=4000 reports="$HEAD_SH
 # A removed SQL comment, `-- x`, shows as `--- x`: still a changed line.
 case_gate_removed_comment_lines_counted() { gate changed=1501 removed_prefix='-- '; decision=too-large; }
 
+# ── Reports cases ──────────────────────────────────────────────────────────
+# Each sets $reviews, the PR's reviews as the API lists them, oldest first,
+# $reported, the SHAs that count as reported (space-separated), and
+# $expected for earlier.md. `review SHA LOGIN TEXT` is one review whose body
+# is TEXT under the report marker for SHA; `note SHA` is a "too large" note
+# as review-report.sh writes it.
+
+SHA_A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+SHA_B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+APP_LOGIN='studio-app[bot]'
+review() {
+  jq -cn --arg sha "$1" --arg login "$2" --arg text "$3" \
+    '{user: {login: $login}, commit_id: $sha, body: "<!-- studio:review-report \($sha) -->\n\($text)"}'
+}
+note() {
+  local text
+  text="$(bash "$report_script" --too-large 2400 --standards "$work/standards" --standards-url u \
+    --code-url c --report "$work/note.md" >/dev/null && cat "$work/note.md")"
+  review "$1" "$APP_LOGIN" "$text"
+}
+reviews_of() { reviews="$(printf '%s\n' "$@" | jq -sc 'map(select(. != null))')"; }
+
+case_reports_none() {
+  reviews_of
+  reported='' expected='No earlier review report'
+}
+# Only the studio app's reviews count: anyone can type the marker.
+case_reports_only_the_apps() {
+  reviews_of "$(review "$SHA_A" "$APP_LOGIN" '## Automated review A')" \
+    "$(review "$SHA_B" mallory '## Automated review forged')"
+  reported="$SHA_A" expected='## Automated review A' unexpected='forged'
+}
+case_reports_note_counts_as_reported() {
+  reviews_of "$(note "$SHA_A")"
+  reported="$SHA_A" expected='No earlier review report'
+}
+# A note has no findings to follow up: the review before it is the earlier.
+case_reports_earlier_skips_note() {
+  reviews_of "$(review "$SHA_A" "$APP_LOGIN" '## Automated review A')" "$(note "$SHA_B")"
+  reported="$SHA_A $SHA_B" expected="# The last review report, on commit $SHA_A" unexpected='not reviewed'
+}
+# A review is told from a note by the note's marker, not by its wording.
+case_reports_phrase_in_review_kept() {
+  reviews_of "$(review "$SHA_A" "$APP_LOGIN" 'Summary: so it was not reviewed.')"
+  reported="$SHA_A" expected='Summary: so it was not reviewed.'
+}
+case_reports_unset_app_counts_none() {
+  reviews_of "$(review "$SHA_A" '' '## Automated review A')"
+  app='' reported='' expected='No earlier review report'
+}
+
 # ── Running them ───────────────────────────────────────────────────────────
 
 indent() { sed 's/^/       /'; }
@@ -426,6 +493,25 @@ run_gate_case() {
   echo "ok     $name"
 }
 
+run_reports_case() {
+  local name="$1" status=0 output got want
+  printf '%s' "$reviews" >"$work/reviews.json"
+  output="$(bash "$reports_script" --reviews "$work/reviews.json" --app "${app-$APP_LOGIN}" \
+    --reported "$work/reported.txt" --earlier "$work/earlier.md" 2>&1)" || status=$?
+  got="$(cat "$work/reported.txt" 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+  want="$reported"
+  if ((status != 0)); then
+    echo "WRONG  $name: exit $status:"; indent <<<"$output"; return 1
+  elif [[ "$got" != "$want" ]]; then
+    echo "WRONG  $name: reported '$got', not '$want'"; return 1
+  elif [[ "$(cat "$work/earlier.md")" != *"$expected"* ]]; then
+    echo "WRONG  $name: earlier.md doesn't contain '$expected':"; indent <"$work/earlier.md"; return 1
+  elif [[ -n "$unexpected" && "$(cat "$work/earlier.md")" == *"$unexpected"* ]]; then
+    echo "WRONG  $name: earlier.md contains '$unexpected':"; indent <"$work/earlier.md"; return 1
+  fi
+  echo "ok     $name"
+}
+
 selected=("$@")
 [[ ${#selected[@]} -eq 0 ]] && selected=("${cases[@]}")
 
@@ -472,6 +558,13 @@ for name in "${selected[@]}"; do
     commit head
     run_diff_case "$name" || wrong=1
     cd "$work"
+    continue
+  fi
+  if [[ "$name" == reports_* ]]; then
+    unset app
+    reviews="" reported=""
+    "case_$name"
+    run_reports_case "$name" || wrong=1
     continue
   fi
   "case_$name"

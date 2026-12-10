@@ -34,7 +34,8 @@
 # --code-url is the blob URL of the reviewed commit, without a trailing
 # slash. With --too-large LINES in place of --findings, the report is only
 # the note that the diff's LINES changed lines are too many to review well,
-# and the conclusion is neutral: nothing was reviewed. It writes the report
+# under the hidden marker `<!-- studio:too-large -->`, and the conclusion is
+# neutral: nothing was reviewed. It writes the report
 # to OUT and prints, for $GITHUB_OUTPUT:
 #   conclusion=success|failure|neutral
 #   title=<the check run's title>
@@ -69,10 +70,11 @@ tmp="$report.tmp"
 if [[ -n "$too_large" ]]; then
   [[ "$too_large" =~ ^[0-9]+$ ]] || die "--too-large takes the diff's changed lines, not $too_large"
   {
+    # The marker tells a note from a review (scripts/review-reports.sh); the
+    # model's text can't forge it. 1,500 is scripts/review-gate.sh's LIMIT.
+    echo "<!-- studio:too-large -->"
     echo "## Automated review"
     echo
-    # 1,500 is scripts/review-gate.sh's LIMIT. review.yml tells a note from
-    # a review by "so it was not reviewed.": keep the two in step.
     echo "This PR changes $too_large lines, over the 1,500 one review covers well, so it was not reviewed."
     echo "Split it into smaller PRs: a push that brings this one under the limit gets a review."
   } >"$tmp"
