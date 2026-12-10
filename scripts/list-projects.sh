@@ -12,7 +12,9 @@
 set -euo pipefail
 
 org="${1:?usage: list-projects.sh ORG}"
-for name in $(gh repo list "$org" --limit 500 --no-archived --json name --jq '.[].name'); do
+# Listed first, so a failed listing fails this script instead of listing none.
+names="$(gh repo list "$org" --limit 500 --no-archived --json name --jq '.[].name')"
+for name in $names; do
   gh api "repos/$org/$name/contents/.github/studio-stamp.json" >/dev/null 2>&1 && echo "$name"
 done
 exit 0

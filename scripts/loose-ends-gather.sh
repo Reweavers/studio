@@ -119,9 +119,11 @@ repo() {
     + if $project then {issue_runs: $runs, behind: $behind} else {} end'
 }
 
+# Listed first, so a failed listing fails the run instead of counting none.
+projects="$("$here/list-projects.sh" "$org")"
 {
   repo "$studio" false
-  for name in $("$here/list-projects.sh" "$org"); do
+  for name in $projects; do
     repo "$name" true
   done
 } | jq -s --arg org "$org" --arg studio "$studio" '{org: $org, studio: $studio, repos: .}'
