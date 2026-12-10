@@ -74,6 +74,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 | Upgrade, studio leg | Contents and Pull requests write on the studio repo; Actions write on projects to dispatch the project leg |
 | Upgrade, project leg | Posting step only: Contents, Pull requests and Workflows write on the project |
 | Loose ends | Issues, Pull requests, Actions, Metadata, Contents and Dependabot alerts read on every project; Issues write on the studio repo only. It reads the token-expiry organisation variable through the workflow's `vars` context, with no token |
+| Model-change notice | Issues write on the studio repo only |
 
 ### Secrets
 

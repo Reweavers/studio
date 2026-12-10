@@ -1,0 +1,136 @@
+# The model-change notice, reusable. Its clock, clock-model-notice.yml,
+# calls it weekly and on a dispatch by hand. Model-free, so it never reads
+# STUDIO_PAUSED.
+#
+# It reads Claude Code's changelog for the lines that name a model or a
+# default model, in the releases after the last one it covered, and on a
+# match the studio app opens a "Revisit the model pin" issue in the studio
+# repo, labelled `studio-model-pin`, quoting them. While that issue is open
+# a later match is added to it as a comment, never as a second issue.
+#
+# The covered version: each post ends with a hidden
+# `<!-- studio:model-pin covered=<version> -->`, and the next run starts
+# from the last one the studio app wrote on the newest labelled issue, open
+# or closed. A run that matches nothing posts nothing, so the record stays
+# where it was and the next run scans those quiet releases again, finding
+# nothing in them again. The `since` input, from a dispatch by hand, starts
+# from an older version instead. With no record and no `since`, as before
+# the first dispatch, the run fails and asks for one.
+#
+# - Scan (scripts/model-notice-scan.sh): no token. Finds the lines and
+#   writes the quote.
+# - Read and post: one studio app token, narrowed to Issues write on the
+#   studio repo only.
+#
+# A failed run has nowhere to comment: the loose-ends issue counts it as a
+# failed scheduled run.
+
+name: model notice
+
+on:
+  workflow_call:
+    inputs:
+      since:
+        description: "Start after this changelog version instead of the one the issue records."
+        type: string
+        default: ""
+    secrets:
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY."
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  model-notice:
+    name: model notice
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      REPO: ${{ github.repository }}
+      APP: ${{ vars.STUDIO_APP_LOGIN }}
+      LABEL: studio-model-pin
+      CHANGELOG: https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          # No owner and no repositories: the studio repo alone.
+          permission-issues: write
+
+      # The open issue to add to, if any, and where the last run left off:
+      # the input if given, else the last record the studio app wrote on the
+      # open issue, or on the newest labelled one when none is open.
+      - name: The issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SINCE: ${{ inputs.since }}
+        run: |
+          issues="$(gh api -X GET "repos/$REPO/issues" -f labels="$LABEL" -f state=all -f per_page=100 \
+            --jq '[.[] | select(.pull_request == null)] | sort_by(.number) | reverse')"
+          open="$(jq -r 'map(select(.state == "open")) | first | .number // empty' <<<"$issues")"
+          read_from="${open:-$(jq -r 'first | .number // empty' <<<"$issues")}"
+          record=""
+          if [[ -n "$read_from" ]]; then
+            record="$({
+              jq -r --argjson n "$read_from" --arg app "$APP" \
+                '.[] | select(.number == $n and .user.login == $app) | .body // ""' <<<"$issues"
+              gh api --paginate "repos/$REPO/issues/$read_from/comments?per_page=100" \
+                --jq ".[] | select(.user.login == \"$APP\") | .body"
+            } | grep -oE '<!-- studio:model-pin covered=[0-9.]+ -->' | tail -n 1 | grep -oE '[0-9][0-9.]*' || true)"
+          fi
+          echo "Recorded: ${record:-none}, on #${read_from:-none}."
+          since="${SINCE:-$record}"
+          if [[ -z "$since" ]]; then
+            echo "::error::No issue labelled $LABEL records a covered version: dispatch the clock by hand with 'since', the changelog version to start after."
+            exit 1
+          fi
+          { echo "open=$open"; echo "since=$since"; } | tee -a "$GITHUB_OUTPUT"
+
+      # No token.
+      - name: Scan
+        id: scan
+        env:
+          SINCE: ${{ steps.issue.outputs.since }}
+        run: |
+          curl -sSfL --retry 3 "$CHANGELOG" -o "$RUNNER_TEMP/CHANGELOG.md"
+          scripts/model-notice-scan.sh --changelog "$RUNNER_TEMP/CHANGELOG.md" --since "$SINCE" \
+            --quote "$RUNNER_TEMP/quote.md" | tee -a "$GITHUB_OUTPUT"
+          if [[ -s "$RUNNER_TEMP/quote.md" ]]; then cat "$RUNNER_TEMP/quote.md" >>"$GITHUB_STEP_SUMMARY"; fi
+
+      # The only step that writes: a comment on the open issue, or a new
+      # issue when none is open.
+      - name: Post
+        if: ${{ steps.scan.outputs.matched != '0' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OPEN: ${{ steps.issue.outputs.open }}
+        run: |
+          quote="$RUNNER_TEMP/quote.md"
+          if [[ -n "$OPEN" ]]; then
+            gh issue comment "$OPEN" -R "$REPO" --body-file "$quote"
+            exit 0
+          fi
+          if ! gh label list -R "$REPO" --json name --jq '.[].name' --limit 500 | grep -qx "$LABEL"; then
+            gh label create "$LABEL" -R "$REPO" --color ededed \
+              --description "The model-change notice: revisit the model pin"
+          fi
+          {
+            echo "Claude Code's changelog names a model or a default model in a release since this notice last looked. Decide whether the model and effort each task definition pins should move: a move is a studio PR. Close this issue when done; until then, later matches are added here."
+            echo
+            cat "$quote"
+          } >"$RUNNER_TEMP/body.md"
+          gh issue create -R "$REPO" --title "Revisit the model pin" --label "$LABEL" --body-file "$RUNNER_TEMP/body.md"

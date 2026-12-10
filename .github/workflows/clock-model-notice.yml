@@ -1,0 +1,38 @@
+# The model-change notice's clock: one of the studio's five, each in its
+# own small file holding only its triggers, so GitHub disabling one for
+# inactivity stops only that clock, and `scripts/wake.sh` restarts them.
+# The task itself is the reusable model-notice.yml.
+#
+# It has no `schedule` line until its turn in the rollout: wiring step 5
+# switches it on, weekly, straight after the loose-ends clock, through a
+# studio PR that adds only that line. Until then it runs by hand, from main.
+# A dispatch by hand may give `since`, the changelog version to start after.
+#
+# One concurrency group, without cancel-in-progress: a second run waits, and
+# then adds to the issue the first one opened.
+
+name: model notice clock
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Start after this changelog version, such as 2.1.300, instead of the one the issue records"
+        type: string
+        default: ""
+
+concurrency:
+  group: ${{ github.repository }}-model-notice
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  model-notice:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    uses: ./.github/workflows/model-notice.yml
+    with:
+      since: ${{ inputs.since }}
+    secrets:
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
