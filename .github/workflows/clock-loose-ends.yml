@@ -5,7 +5,8 @@
 #
 # Wiring step 5 switched it on, daily, as the first clock, through the
 # studio PR that added the `schedule` line. It also runs by hand, from main.
-# The minute is off the hour, when GitHub's scheduled runs queue longest.
+# Minute 17 keeps it away from the top of the hour, when GitHub's
+# scheduled runs queue longest.
 #
 # One concurrency group, with cancel-in-progress: a newer run's tally is as
 # good as the older one's, and two never edit the issue at once.
