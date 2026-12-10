@@ -28,10 +28,10 @@
 #   `<!-- studio:failure -->` marker. There are no automatic retries: the
 #   human re-runs it in Actions, or comments `/review`.
 #
-# One report per commit: each report opens with the hidden marker
+# One report per commit: each report, or "too large" note, opens with the hidden marker
 # `<!-- studio:review-report <head SHA> -->`, and only the studio app's
-# reviews count. The caller's per-PR concurrency group, with
-# cancel-in-progress, cancels the review of an old commit when a push comes.
+# reviews count. The caller's per-PR concurrency group cancels the review
+# of an old commit when a push comes: pr.yml cancels what is in progress.
 #
 # The task definition, tasks/review/, the standards and the scripts are read
 # from the studio repo at this workflow's own commit (job.workflow_sha), so
@@ -142,9 +142,13 @@ jobs:
               | select(.body | test("^<!-- studio:review-report [0-9a-f]{40} -->"))]' >"$RUNNER_TEMP/reports.json"
           jq -r '.[].body | capture("^<!-- studio:review-report (?<sha>[0-9a-f]{40}) -->").sha' \
             "$RUNNER_TEMP/reports.json" >"$RUNNER_TEMP/reported.txt"
-          jq -r 'if length == 0 then "No earlier review report: this is the first review of this PR.\n"
-            else "# The last review report, on commit \(.[-1].commit_id)\n\n" + (.[-1].body | sub("^<!-- [^\n]*-->\n"; ""))
-            end' "$RUNNER_TEMP/reports.json" >.review/earlier.md
+          # The last report that is a review: a "too large" note, which
+          # scripts/review-report.sh words as "so it was not reviewed.", has
+          # no findings to follow up.
+          jq -r '[.[] | select(.body | test("so it was not reviewed\\.") | not)]
+            | if length == 0 then "No earlier review report: this is the first review of this PR.\n"
+              else "# The last review report, on commit \(.[-1].commit_id)\n\n" + (.[-1].body | sub("^<!-- [^\n]*-->\n"; ""))
+              end' "$RUNNER_TEMP/reports.json" >.review/earlier.md
           # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           query='query($owner: String!, $name: String!, $number: Int!) {
             repository(owner: $owner, name: $name) {

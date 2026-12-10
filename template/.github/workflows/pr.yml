@@ -13,7 +13,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review, closed]
 
 # One group per PR, shared with comment.yml's `/review`: a new push cancels
-# the run on the old commit, its review included. Closing the
+# the run on the old commit, a `/review`'s review included. Closing the
 # PR cancels nothing: its destroy waits for a running preview to finish, so a
 # late deploy can't leave the stage standing and no deploy stops half-written.
 concurrency:
