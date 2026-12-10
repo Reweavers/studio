@@ -30,8 +30,10 @@
 #
 # One report per commit: each report, or "too large" note, opens with the hidden marker
 # `<!-- studio:review-report <head SHA> -->`, and only the studio app's
-# reviews count. The caller's per-PR concurrency group cancels the review
-# of an old commit when a push comes: pr.yml cancels what is in progress.
+# reviews count (scripts/review-reports.sh). A push cancels the review of
+# an old commit: pr.yml's per-PR concurrency group cancels its own run in
+# progress, and a `/review` run, in comment.yml's own group, posts nothing
+# once the PR's head has moved on.
 #
 # The task definition, tasks/review/, the standards and the scripts are read
 # from the studio repo at this workflow's own commit (job.workflow_sha), so
@@ -62,6 +64,12 @@ on:
 
 permissions:
   contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the gate an empty list of reports.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   harness:
@@ -116,6 +124,7 @@ jobs:
             standards
             scripts/review-diff.sh
             scripts/review-gate.sh
+            scripts/review-reports.sh
           sparse-checkout-cone-mode: false
 
       # Model-free. The whole PR's diff without lockfiles, generated files or
@@ -135,20 +144,11 @@ jobs:
           mkdir -p .review
           base="$(git merge-base "origin/$BASE_REF" HEAD)"
           bash .studio/scripts/review-diff.sh "$base" HEAD >.review/diff.txt
-          # The studio app's review reports, oldest first: only its reviews
-          # count, and only those that open with the report marker.
-          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]' |
-            jq -s --arg app "$APP" '[.[] | select($app != "" and .user.login == $app)
-              | select(.body | test("^<!-- studio:review-report [0-9a-f]{40} -->"))]' >"$RUNNER_TEMP/reports.json"
-          jq -r '.[].body | capture("^<!-- studio:review-report (?<sha>[0-9a-f]{40}) -->").sha' \
-            "$RUNNER_TEMP/reports.json" >"$RUNNER_TEMP/reported.txt"
-          # The last report that is a review: a "too large" note, which
-          # scripts/review-report.sh words as "so it was not reviewed.", has
-          # no findings to follow up.
-          jq -r '[.[] | select(.body | test("so it was not reviewed\\.") | not)]
-            | if length == 0 then "No earlier review report: this is the first review of this PR.\n"
-              else "# The last review report, on commit \(.[-1].commit_id)\n\n" + (.[-1].body | sub("^<!-- [^\n]*-->\n"; ""))
-              end' "$RUNNER_TEMP/reports.json" >.review/earlier.md
+          # The PR's reviews, oldest first: which commits have a report, and
+          # the last report that is a review.
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]' | jq -s . >"$RUNNER_TEMP/reviews.json"
+          bash .studio/scripts/review-reports.sh --reviews "$RUNNER_TEMP/reviews.json" --app "$APP" \
+            --reported "$RUNNER_TEMP/reported.txt" --earlier .review/earlier.md
           # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           query='query($owner: String!, $name: String!, $number: Int!) {
             repository(owner: $owner, name: $name) {
@@ -334,10 +334,27 @@ jobs:
             --code-url "$GITHUB_SERVER_URL/$REPO/blob/$HEAD_SHA" \
             --report "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
 
+      # A push since the harness read the head makes this report stale: a
+      # push cancels pr.yml's own run, but a `/review` run, in a group of its
+      # own, ends here instead, and the push's run reviews the new head.
+      - name: Is the head still the head?
+        id: current
+        if: ${{ needs.harness.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          now="$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
+          if [[ "$now" == "$HEAD_SHA" ]]; then
+            echo "post=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "The PR moved on from $HEAD_SHA to $now: nothing is posted, and the new head's run reviews it."
+            echo "post=false" >>"$GITHUB_OUTPUT"
+          fi
+
       # One review report, as a comment review on the PR's head commit, then
       # the check run. The marker names the commit it reviewed.
       - name: Post
-        if: ${{ needs.harness.result == 'success' }}
+        if: ${{ needs.harness.result == 'success' && steps.current.outputs.post == 'true' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           CONCLUSION: ${{ steps.report.outputs.conclusion }}

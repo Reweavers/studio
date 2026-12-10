@@ -24,6 +24,7 @@ SHA=62be480281d2b5e2c5bb231a15be621afdabd771
 cases=(
   allow_all_green allow_skipped_and_neutral
   api_check_failed run_failed_with_annotations run_failed_only_exit_code
+  allow_comment_run_left_out
 )
 
 # ── The fake gh ────────────────────────────────────────────────────────────
@@ -57,10 +58,10 @@ chmod +x "$work/bin/gh"
 
 # ── Helpers for building a case ────────────────────────────────────────────
 
-# run ID NAME CONCLUSION: one workflow run's JSON, completed.
+# run ID NAME CONCLUSION [EVENT]: one workflow run's JSON, completed.
 run() {
-  jq -cn --argjson id "$1" --arg name "$2" --arg conclusion "$3" \
-    '{databaseId: $id, workflowName: $name, event: "pull_request", status: "completed",
+  jq -cn --argjson id "$1" --arg name "$2" --arg conclusion "$3" --arg event "${4:-pull_request}" \
+    '{databaseId: $id, workflowName: $name, event: $event, status: "completed",
       conclusion: $conclusion, url: "https://github.com/\("'"$REPO"'")/actions/runs/\($id)"}'
 }
 # check ID NAME APP CONCLUSION: one check run's JSON. An Actions job's url is
@@ -128,6 +129,15 @@ case_run_failed_only_exit_code() {
   annotations 200 'Process completed with exit code 1.'
   expected='    checks / pnpm check:
       Process completed with exit code 1.'
+}
+
+# A `/review` comment's run belongs to the default branch's latest commit,
+# but it checks a PR: its failure is the PR's, not this commit's.
+case_allow_comment_run_left_out() {
+  { run 10 main success push; run 11 comment failure issue_comment; } | runs
+  echo '[]' | jq '{check_runs: .}' >"$FAKE/checks.json"
+  expected='success    main (push)'
+  unexpected='comment (issue_comment)'
 }
 
 # ── Running the cases ──────────────────────────────────────────────────────

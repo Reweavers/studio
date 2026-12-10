@@ -13,7 +13,9 @@
 # the studio repo's main, so a PR can't change what judges it) fails the job
 # if the PR changes a studio-owned file or breaks a ratchet rule.
 #
-# It receives no secrets and reads only the git host, with Contents read.
+# It receives no secrets and reads only the git host. The caller's job must
+# grant the run's own token Contents and Pull requests read: a reusable
+# workflow that asks for more than its caller grants fails before it starts.
 
 name: checks
 
@@ -31,6 +33,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   pnpm-check:
@@ -112,26 +115,22 @@ jobs:
       # Studio-owned files unchanged, and rules 1 to 4 on exception lists and
       # exemptions. The human and the studio app are named by organisation
       # variables; with either unset, nobody counts as that one. A `/review`
-      # comment's event carries the PR's author but not its branch: the
-      # branch is the one whose tip is the merge commit's second parent, the
-      # PR's head, read from the public repo with no token, so the job needs
-      # no Pull requests permission its callers may not grant.
+      # comment's event doesn't carry the PR's branch: it is read from the PR.
       - name: Ratchet rules and studio-owned files
         if: ${{ !cancelled() && inputs.ratchet-rules }}
         env:
-          AUTHOR: ${{ github.event.pull_request.user.login || github.event.issue.user.login }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR: ${{ github.event.issue.number }}
+          GH_TOKEN: ${{ github.token }}
           HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
           APP: ${{ vars.STUDIO_APP_LOGIN }}
           RESULTS: ${{ runner.temp }}/check-results
         run: |
           if [[ "$GITHUB_EVENT_NAME" == issue_comment ]]; then
-            # A studio/ branch first, if more than one branch is at the head.
-            BRANCH="$(git ls-remote --heads origin | awk -v head="$(git rev-parse HEAD^2)" '
-              $1 == head { b = $2; sub("^refs/heads/", "", b)
-                           if (b ~ /^studio\//) { print b; found = 1; exit }
-                           if (first == "") first = b }
-              END { if (!found && first != "") print first }')"
+            pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")"
+            AUTHOR="$(jq -r .user.login <<<"$pr")"
+            BRANCH="$(jq -r .head.ref <<<"$pr")"
           fi
           verdict="$RUNNER_TEMP/verdict.txt"
           status=0
