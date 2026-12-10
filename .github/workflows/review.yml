@@ -1,21 +1,37 @@
 # Automated review, reusable. Every project's `pr.yml` calls it at `@main`
 # from its `review` job, after `checks` passes, as a later job of the same
-# run. It never reads STUDIO_PAUSED: review is exempt.
+# run; its `comment.yml` calls it the same way on the human's `/review`
+# comment, after rerunning the checks. The studio repo's own `pr.yml` calls
+# it at `@main` too, so a studio PR is reviewed by main's review, never its
+# own. It never reads STUDIO_PAUSED: review is exempt.
 #
 # Two jobs, so the model never holds a token that can post:
 #
-# - `harness`: a model-free step gathers what review reads, then Claude Code,
-#   through the Claude Code GitHub Action in automation mode, reads it and
-#   answers with findings, which a model-free step writes to a file. Its only
-#   tools read files; its only GitHub token is the run's own, which can read
-#   and never write; it never pushes or posts.
-# - `post`: model-free, skipped if the run was cancelled. It mints a 1-hour
-#   studio app token narrowed to Contents read and Pull requests and Checks
-#   write, posts one review report and sets the check run `automated review`,
-#   failed if any finding is blocking. That check is not required. On a
-#   failure anywhere in the run, it posts a studio app comment on the PR with
-#   the run link, the reason and the hidden `<!-- studio:failure -->` marker.
-#   There are no automatic retries: the human re-runs it in Actions.
+# - `harness`: model-free steps find the PR's head commit, gather what review
+#   reads and decide, with scripts/review-gate.sh, whether to review it: a
+#   run from anyone but the human or the studio app, a draft, or a commit
+#   that already has a review report gets none, unless the human's `/review`
+#   forced it; a diff over about 1,500 changed lines gets the "too large"
+#   note instead. Only then does Claude Code, through the Claude Code GitHub
+#   Action in automation mode, read it and answer with findings, which a
+#   model-free step writes to a file. Its only tools read files; its only
+#   GitHub token is the run's own, which can read and never write; it never
+#   pushes or posts.
+# - `post`: model-free, skipped if the run was cancelled or the gate said
+#   skip. It mints a 1-hour studio app token narrowed to Contents read and
+#   Pull requests and Checks write, posts one review report, with coverage of
+#   the changed lines from the baseline checks' `coverage` artifact of the
+#   same run, and sets the check run `automated review`: failed if any
+#   finding is blocking, neutral for the "too large" note. That check is not
+#   required. On a failure anywhere in the run, it posts a studio app comment
+#   on the PR with the run link, the reason and the hidden
+#   `<!-- studio:failure -->` marker. There are no automatic retries: the
+#   human re-runs it in Actions, or comments `/review`.
+#
+# One report per commit: each report opens with the hidden marker
+# `<!-- studio:review-report <head SHA> -->`, and only the studio app's
+# reviews count. The caller's per-PR concurrency group, with
+# cancel-in-progress, cancels the review of an old commit when a push comes.
 #
 # The task definition, tasks/review/, the standards and the scripts are read
 # from the studio repo at this workflow's own commit (job.workflow_sha), so
@@ -23,13 +39,14 @@
 #
 # The actor check: a run starts only when the event's actor, and whoever
 # re-ran it, is the human or the studio app, named by the organisation
-# variables STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN. With either unset, nobody
-# counts as that one. Every task with a model starts on the same check.
+# variables STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN; a `/review` comment
+# counts only from the human. With either unset, nobody counts as that one.
+# Every task with a model starts on the same check.
 #
 # It receives the OAuth token and the studio app's key, and nothing else:
 # the caller passes both by name. The caller's job must grant the run's own
-# token Contents, Pull requests and Issues read, to gather the diff and the
-# ticket the PR closes.
+# token Contents, Pull requests and Issues read, to gather the diff, the
+# PR's earlier reports and the ticket the PR closes.
 
 name: review
 
@@ -49,10 +66,9 @@ permissions:
 jobs:
   harness:
     name: harness
-    # A draft gets no review, and nor does an event from anyone else.
+    # Who may start a run; scripts/review-gate.sh checks again, with the rest.
     if: >-
-      github.event.pull_request.draft == false
-      && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -60,12 +76,30 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      changed: ${{ steps.gate.outputs.changed }}
+      head: ${{ steps.pr.outputs.head }}
     steps:
+      # The PR and its head commit. A pull_request event carries them; a
+      # `/review` comment carries only the PR's number, so they are read
+      # now, which is the current commit the comment asks about.
+      - name: The PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          gh api "repos/$REPO/pulls/$PR" --jq '
+            "head=\(.head.sha)", "base=\(.base.ref)", "draft=\(.draft)"
+          ' | tee -a "$GITHUB_OUTPUT"
+
       # The PR's head commit, which the report's line links point at, with
       # the history back to where it left its base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ steps.pr.outputs.head }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -81,21 +115,36 @@ jobs:
             tasks/review
             standards
             scripts/review-diff.sh
+            scripts/review-gate.sh
           sparse-checkout-cone-mode: false
 
-      # Model-free. The diff without lockfiles, generated files or pure pin
-      # bumps; the PR's title and description; the ticket it closes, without
-      # its comments. Nobody's comments, no earlier review, no coverage.
+      # Model-free. The whole PR's diff without lockfiles, generated files or
+      # pure pin bumps; the PR's title and description; the ticket it closes,
+      # without its comments; the PR's last review report, so the review can
+      # say which of its findings are fixed or stand. Nobody's comments, no
+      # replies to a report, no coverage. The commits that already have a
+      # report go to the gate, not to the model.
       - name: What review reads
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+          BASE_REF: ${{ steps.pr.outputs.base }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           mkdir -p .review
           base="$(git merge-base "origin/$BASE_REF" HEAD)"
           bash .studio/scripts/review-diff.sh "$base" HEAD >.review/diff.txt
+          # The studio app's review reports, oldest first: only its reviews
+          # count, and only those that open with the report marker.
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews" --jq '.[]' |
+            jq -s --arg app "$APP" '[.[] | select($app != "" and .user.login == $app)
+              | select(.body | test("^<!-- studio:review-report [0-9a-f]{40} -->"))]' >"$RUNNER_TEMP/reports.json"
+          jq -r '.[].body | capture("^<!-- studio:review-report (?<sha>[0-9a-f]{40}) -->").sha' \
+            "$RUNNER_TEMP/reports.json" >"$RUNNER_TEMP/reported.txt"
+          jq -r 'if length == 0 then "No earlier review report: this is the first review of this PR.\n"
+            else "# The last review report, on commit \(.[-1].commit_id)\n\n" + (.[-1].body | sub("^<!-- [^\n]*-->\n"; ""))
+            end' "$RUNNER_TEMP/reports.json" >.review/earlier.md
           # shellcheck disable=SC2016 # GraphQL variables, not shell ones
           query='query($owner: String!, $name: String!, $number: Int!) {
             repository(owner: $owner, name: $name) {
@@ -116,12 +165,30 @@ jobs:
           ' "$RUNNER_TEMP/pr.json" >.review/pr.md
           echo "Review reads $(grep -c '^diff --git' .review/diff.txt || true) changed files, and:"
           sed -n '/^Left out/,/^$/p' .review/diff.txt
+          echo "Commits with a review report: $(wc -l <"$RUNNER_TEMP/reported.txt" | tr -d ' ')"
+
+      # Model-free: review, skip, or the "too large" note.
+      - name: Should this commit be reviewed?
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          DRAFT: ${{ steps.pr.outputs.draft }}
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+        run: |
+          bash .studio/scripts/review-gate.sh --event "$EVENT" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
+            --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" \
+            --reports "$RUNNER_TEMP/reported.txt" --diff .review/diff.txt | tee -a "$GITHUB_OUTPUT"
 
       # The pin and the instructions from the task definition: the model and
       # effort in its front matter, the instructions after it. claude_args is
       # split as shell words, so the schema, in single quotes, holds none.
       - name: Task definition
         id: task
+        if: ${{ steps.gate.outputs.decision == 'review' }}
         run: |
           task=.studio/tasks/review/task.md
           front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
@@ -151,6 +218,7 @@ jobs:
       # actor check above already decided who may start a run.
       - name: Harness
         id: harness
+        if: ${{ steps.gate.outputs.decision == 'review' }}
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           prompt: ${{ steps.task.outputs.prompt }}
@@ -161,6 +229,7 @@ jobs:
 
       # Model-free: the findings file the posting job reads.
       - name: Findings file
+        if: ${{ steps.gate.outputs.decision == 'review' }}
         env:
           FINDINGS: ${{ steps.harness.outputs.structured_output }}
         run: |
@@ -173,23 +242,33 @@ jobs:
           jq -r '"\(.findings | length) findings: \([.findings[] | .severity] | group_by(.) | map("\(length) \(.[0])") | join(", "))"' \
             "$RUNNER_TEMP/findings/findings.json"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # The findings and the diff they were made from, for coverage.
+      - if: ${{ steps.gate.outputs.decision == 'review' }}
+        run: cp .review/diff.txt "$RUNNER_TEMP/findings/diff.txt"
+
+      - if: ${{ steps.gate.outputs.decision == 'review' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: findings
-          path: ${{ runner.temp }}/findings/findings.json
+          path: |
+            ${{ runner.temp }}/findings/findings.json
+            ${{ runner.temp }}/findings/diff.txt
           retention-days: 7
           if-no-files-found: error
 
   post:
     name: post
     needs: harness
-    if: ${{ !cancelled() && needs.harness.result != 'skipped' }}
+    # Nothing to post when the gate said skip. A harness that failed before
+    # the gate decided still gets its failure comment.
+    if: ${{ !cancelled() && needs.harness.result != 'skipped' && needs.harness.outputs.decision != 'skip' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       REPO: ${{ github.repository }}
-      PR: ${{ github.event.pull_request.number }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      HEAD_SHA: ${{ needs.harness.outputs.head }}
+      DECISION: ${{ needs.harness.outputs.decision }}
     steps:
       - name: Studio app token
         id: token
@@ -216,11 +295,20 @@ jobs:
             .github/actions/failure-comment
           sparse-checkout-cone-mode: false
 
-      - if: ${{ needs.harness.result == 'success' }}
+      - if: ${{ needs.harness.result == 'success' && needs.harness.outputs.decision == 'review' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: findings
           path: ${{ runner.temp }}/findings
+
+      # The baseline checks' coverage, from the same run. None is not a
+      # failure: the report says coverage is not known.
+      - if: ${{ needs.harness.result == 'success' && needs.harness.outputs.decision == 'review' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
 
       - name: Review report
         id: report
@@ -228,9 +316,15 @@ jobs:
         env:
           STUDIO: ${{ job.workflow_repository }}
           STUDIO_SHA: ${{ job.workflow_sha }}
+          CHANGED: ${{ needs.harness.outputs.changed }}
         run: |
-          bash .studio/scripts/review-report.sh \
-            --findings "$RUNNER_TEMP/findings/findings.json" \
+          if [[ "$DECISION" == too-large ]]; then
+            what=(--too-large "$CHANGED")
+          else
+            what=(--findings "$RUNNER_TEMP/findings/findings.json"
+              --diff "$RUNNER_TEMP/findings/diff.txt" --lcov "$RUNNER_TEMP/coverage/lcov.info")
+          fi
+          bash .studio/scripts/review-report.sh "${what[@]}" \
             --standards .studio/standards \
             --standards-url "$GITHUB_SERVER_URL/$STUDIO/blob/$STUDIO_SHA/standards" \
             --code-url "$GITHUB_SERVER_URL/$REPO/blob/$HEAD_SHA" \
@@ -261,7 +355,7 @@ jobs:
         uses: ./.studio/.github/actions/failure-comment
         with:
           token: ${{ steps.token.outputs.token }}
-          number: ${{ github.event.pull_request.number }}
+          number: ${{ github.event.pull_request.number || github.event.issue.number }}
           task: automated review
           reason: >-
             ${{ needs.harness.result != 'success'

@@ -1,0 +1,58 @@
+# Studio-owned: written by the studio, updated by its upgrade PRs. Change it
+# in the studio repo's `template/`, never here.
+#
+# Callers hold only triggers, concurrency, permissions and named secrets.
+#
+# The only comment command: `/review`, the whole comment, from the human on
+# an open PR. It reruns the baseline checks on the PR's merge commit, then,
+# once they pass, forces a fresh review of the PR's current commit, even a
+# draft's, even one that already has a review report. Anyone else's comment,
+# and any other comment, starts no job.
+
+name: comment
+
+on:
+  issue_comment:
+    types: [created]
+
+# `/review` shares pr.yml's group for its PR, so a push cancels the review
+# of the old commit, and a `/review` replaces a run in progress. Every other
+# comment gets a group of its own and cancels nothing. A closed PR's
+# comments never join the group: a `/review` there can't cancel its destroy.
+concurrency:
+  group: >-
+    ${{ github.event.issue.pull_request && github.event.issue.state == 'open'
+      && github.event.comment.body == '/review'
+      && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
+      && format('{0}-pr-{1}', github.repository, github.event.issue.number)
+      || format('{0}-comment-{1}', github.repository, github.event.comment.id) }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # No secrets. Its own token reads the PR, which the comment only names.
+  checks:
+    if: >-
+      github.event.issue.pull_request && github.event.issue.state == 'open'
+      && github.event.comment.body == '/review'
+      && github.event.comment.user.login == vars.STUDIO_HUMAN_LOGIN
+      && github.actor == vars.STUDIO_HUMAN_LOGIN
+    uses: Reweavers/studio/.github/workflows/checks.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
+
+  # Automated review once the checks pass, as in pr.yml: the OAuth token and
+  # the studio app's key only.
+  review:
+    needs: checks
+    uses: Reweavers/studio/.github/workflows/review.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}

@@ -8,7 +8,9 @@ export default defineConfig({
       provider: 'v8',
       include: ['src/**/*.ts'],
       exclude: ['src/**/*.{test,spec}.ts'],
-      reporter: ['text', 'json-summary', 'html'],
+      // lcovonly writes coverage/lcov.info: the line coverage automated
+      // review reports for the lines a PR changes.
+      reporter: ['text', 'json-summary', 'html', 'lcovonly'],
     },
   },
 })
