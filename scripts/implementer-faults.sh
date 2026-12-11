@@ -36,6 +36,7 @@ cases=(
   pick_login_case_ignored pick_unknown_event_skipped pick_title_slug_trimmed
   post_built_ready post_built_checks_failed_draft post_built_unsure_listed post_built_names_the_run
   post_needs_info_questions post_mention_defused post_marker_defused post_issue_link_defused
+  post_issue_url_defused post_gh_reference_defused
   refuse_not_json refuse_unknown_outcome refuse_empty_summary refuse_needs_info_without_questions
   refuse_unsure_not_strings refuse_checks_unknown
 )
@@ -250,6 +251,16 @@ case_post_marker_defused() {
 case_post_issue_link_defused() {
   built '.summary = "Fixes #7 and closes Reweavers/scratch#8 too."'
   expected='Fixes #​7 and closes Reweavers/scratch#​8' unexpected='Fixes #7'
+}
+# GitHub also links, and a closing keyword closes, an issue's URL and GH-n.
+case_post_issue_url_defused() {
+  built '.summary = "Fixes https://github.com/Reweavers/scratch/issues/7 and https://github.com/Reweavers/scratch/pull/8."'
+  expected='Fixes https://github.com/Reweavers/scratch/issues/​7 and https://github.com/Reweavers/scratch/pull/​8.'
+  unexpected='issues/7'
+}
+case_post_gh_reference_defused() {
+  built '.summary = "Fixes GH-7, and gh-8."'
+  expected='Fixes GH-​7, and gh-​8.' unexpected='GH-7'
 }
 case_refuse_not_json() { outcome='Done!'; }
 case_refuse_unknown_outcome() { built '.outcome = "partial"'; }
