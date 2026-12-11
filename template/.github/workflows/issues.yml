@@ -5,8 +5,9 @@
 #
 # The implementer starts when the human applies `ready-for-agent` to an
 # issue, when an agent PR (the studio app's) merges or closes and frees a
-# slot under the cap, and on a dispatch with `task: implementer`: the one a
-# finished run sends while labelled issues remain, or the human's by hand.
+# slot under the cap, on the `implementer` repository dispatch a finished
+# run sends while labelled issues remain, and on the human's dispatch by
+# hand with `task: implementer`.
 # Every run takes the oldest issue labelled `ready-for-agent`, whichever
 # event started it. Any other label, and any other PR, starts no job.
 
@@ -17,6 +18,10 @@ on:
     types: [labeled]
   pull_request:
     types: [closed]
+  # The run a finished one sends: a repository dispatch needs only the
+  # Contents write the implementer's token already has.
+  repository_dispatch:
+    types: [implementer]
   workflow_dispatch:
     inputs:
       task:
@@ -37,6 +42,8 @@ concurrency:
         && github.actor == vars.STUDIO_HUMAN_LOGIN
       || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      || github.event_name == 'repository_dispatch' && github.event.action == 'implementer'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
       && format('{0}-implementer', github.repository)
@@ -55,6 +62,8 @@ jobs:
       github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
         && github.actor == vars.STUDIO_HUMAN_LOGIN
       || github.event_name == 'pull_request' && github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      || github.event_name == 'repository_dispatch' && github.event.action == 'implementer'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)

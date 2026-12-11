@@ -30,7 +30,8 @@ cases=(
   pick_oldest_taken pick_issue_with_open_pr_passed_over pick_none_left_skipped
   pick_every_issue_has_a_pr_skipped pick_at_cap_skipped pick_app_pr_by_graphql_login_counts
   pick_humans_pr_not_counted pick_paused_skipped pick_paused_before_anything
-  pick_dispatch_by_app_taken pick_agent_pr_closed_by_human_taken pick_label_by_app_skipped
+  pick_dispatch_by_app_taken pick_dispatch_by_hand_taken pick_dispatch_by_outsider_skipped
+  pick_agent_pr_closed_by_human_taken pick_label_by_app_skipped
   pick_label_by_outsider_skipped pick_rerun_by_outsider_skipped pick_unset_human_skipped
   pick_login_case_ignored pick_unknown_event_skipped pick_title_slug_trimmed
   post_built_ready post_built_checks_failed_draft post_built_unsure_listed post_built_names_the_run
@@ -111,11 +112,20 @@ case_pick_paused_before_anything() {
   paused=1 decision=skip expected='STUDIO_PAUSED'
 }
 
-# The actor check. The run a finished one dispatches is the studio app's;
-# merging or closing an agent PR is the human's.
+# The actor check. The run a finished one sends, as a repository_dispatch,
+# is the studio app's; a workflow_dispatch by hand is the human's; merging
+# or closing an agent PR is the human's.
 case_pick_dispatch_by_app_taken() {
   issue 4 2026-12-01T00:00:00Z
-  event=workflow_dispatch actor="$APP" rerun_by="$APP" decision=take issue=4
+  event=repository_dispatch actor="$APP" rerun_by="$APP" decision=take issue=4
+}
+case_pick_dispatch_by_hand_taken() {
+  issue 4 2026-12-01T00:00:00Z
+  event=workflow_dispatch decision=take issue=4
+}
+case_pick_dispatch_by_outsider_skipped() {
+  issue 4 2026-12-01T00:00:00Z
+  event=repository_dispatch actor=mallory rerun_by=mallory decision=skip
 }
 case_pick_agent_pr_closed_by_human_taken() {
   issue 4 2026-12-01T00:00:00Z

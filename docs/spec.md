@@ -66,7 +66,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 | --- | --- |
 | Automated review | Contents read; Pull requests and Checks write. For `/review` only, a separate token with Checks and Actions read, to read the head commit's checks and their coverage |
 | Rework | Contents and Pull requests write |
-| Implementer | Contents, Pull requests and Issues write. To dispatch its next run, a separate token with Actions write |
+| Implementer | Contents, Pull requests and Issues write |
 | Ratchet | Contents and Pull requests write |
 | Explore | Contents read; Issues write |
 | Sharpen | Issues and Pull requests read on every project; Contents and Pull requests write on the studio repo only |
@@ -231,7 +231,7 @@ Detail: *Where do standards live, and how do they accumulate?*, *What did writin
    - **A ticket it can't build.** No PR. It posts its questions on the issue and swaps the label to `needs-info`.
    - **Failure.** The studio app comments on the issue and removes `agent-working`. The human re-applies `ready-for-agent`.
    - **Services.** Reads and writes the ticket tracker and the git host.
-3. **What it triggers next.** A ready agent PR triggers the baseline checks, the preview and automated review, and a failed review triggers rework. Finishing dispatches the next implementer run while labelled issues remain, and so does merging or closing an agent PR, which `issues.yml` hears itself. A run that skipped or failed dispatches none, so a failure that would fail every ticket, such as the subscription's limit, stops at one.
+3. **What it triggers next.** A ready agent PR triggers the baseline checks, the preview and automated review, and a failed review triggers rework. Finishing dispatches the next implementer run while labelled issues remain, as a repository dispatch, which needs only Contents write; merging or closing an agent PR starts one too, which `issues.yml` hears itself. A run that skipped or failed dispatches none, so a failure that would fail every ticket, such as the subscription's limit, stops at one.
 4. **Where the human re-enters.** Answering `needs-info` questions and re-labelling. Reviewing and merging every agent PR by hand. Taking over a `ready-for-human` draft.
 5. **What stops duplicate work.** One run per project at a time, the label swap as a claim that lasts only as long as the run, and skipping an issue that already has an open PR closing it.
 

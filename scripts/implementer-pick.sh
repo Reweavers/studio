@@ -4,14 +4,14 @@
 # model-free, before it claims anything or any model starts.
 #
 # Usage:
-#   scripts/implementer-pick.sh --event issues|pull_request|workflow_dispatch \
+#   scripts/implementer-pick.sh --event issues|pull_request|repository_dispatch|workflow_dispatch \
 #     --actor LOGIN --rerun-by LOGIN --human LOGIN --app LOGIN \
 #     --paused VALUE --issues FILE --prs FILE
 #
 # --event is the run's event: issues for the human applying
 # `ready-for-agent`, pull_request for an agent PR merged or closed,
-# workflow_dispatch for the run a finished one dispatches, or a dispatch by
-# hand. --actor is the event's actor, --rerun-by whoever started this
+# repository_dispatch for the run a finished one sends, workflow_dispatch
+# for one by hand. --actor is the event's actor, --rerun-by whoever started this
 # attempt. --paused is the organisation variable STUDIO_PAUSED, empty when
 # unset.
 #
@@ -85,7 +85,7 @@ case "$event" in
     if ! is "$actor" "$human" || ! studio "$rerun_by"; then
       skip "Only the human's ready-for-agent starts the implementer, not ${actor:-nobody}'s (run by ${rerun_by:-nobody})."
     fi ;;
-  pull_request | workflow_dispatch)
+  pull_request | repository_dispatch | workflow_dispatch)
     if ! studio "$actor" || ! studio "$rerun_by"; then
       skip "${actor:-nobody} (run by ${rerun_by:-nobody}) is neither the human nor the studio app."
     fi ;;
