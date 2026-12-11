@@ -1,7 +1,8 @@
 # The implementer, reusable. Every project's `issues.yml` calls it at
 # `@main`: when the human applies `ready-for-agent` to an issue, when an
-# agent PR merges or closes, and on the dispatch with `task: implementer`
-# that a finished run sends, or the human sends by hand. It respects
+# agent PR merges or closes, on the `implementer` repository dispatch that a
+# finished run sends, and on the human's dispatch by hand with
+# `task: implementer`. It respects
 # STUDIO_PAUSED: the pick checks it before anything is claimed, and a
 # paused run skips cleanly.
 #
@@ -37,8 +38,10 @@
 #   studio's failure comment on the issue. Nothing retries: the human
 #   re-applies `ready-for-agent`.
 # - `next`: after a run that opened a PR or asked its questions, while any
-#   issue is labelled `ready-for-agent`, it dispatches `issues.yml` with
-#   `task: implementer`, with a studio app token narrowed to Actions write.
+#   issue is labelled `ready-for-agent`, it sends the repository dispatch
+#   `implementer`, which `issues.yml` hears, with a studio app token
+#   narrowed to Contents write: the task's own permission, which that
+#   endpoint needs, where dispatching a workflow would need Actions write.
 #   A run that skipped or failed dispatches nothing, so the queue can't
 #   loop, and a failure that would fail every ticket (the subscription's
 #   limit, say) stops at one.
@@ -534,12 +537,12 @@ jobs:
           client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
           private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
-          permission-actions: write
+          permission-contents: write
 
       # It waits in the implementer's concurrency group until this run ends.
+      # A repository dispatch runs the default branch's issues.yml.
       - name: Dispatch the next run
         if: ${{ steps.left.outputs.left != '0' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: gh workflow run issues.yml -R "$REPO" --ref "$DEFAULT_BRANCH" -f task=implementer
+        run: gh api -X POST "repos/$REPO/dispatches" -f event_type=implementer
