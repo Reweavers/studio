@@ -313,15 +313,19 @@ jobs:
 
       # Model-free: `pnpm check` as main's scripts/check.sh has it, which the
       # model can't have changed, on the branch as the model left it. The
-      # copy sits one folder below the checkout's root, as the script
-      # expects: it starts by changing to its own folder's parent. `.studio/`
-      # is removed before the commit.
+      # model's inputs go first, so the gates see only the project: oxfmt
+      # skips what .git/info/exclude lists, but the model could edit that.
+      # The copy sits alone in `.studio/`, one folder below the checkout's
+      # root, as the script expects: it starts by changing to its own
+      # folder's parent. The Commit step removes it.
       - name: pnpm check
         id: check
         if: ${{ steps.outcome.outputs.outcome == 'built' }}
         env:
           BASE: ${{ steps.read.outputs.base }}
         run: |
+          rm -rf .implementer .studio
+          mkdir .studio
           git show "$BASE:scripts/check.sh" >.studio/check.sh
           if bash .studio/check.sh; then
             echo "checks=passed" >>"$GITHUB_OUTPUT"
