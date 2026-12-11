@@ -13,7 +13,11 @@
 #   decides: the actor check, STUDIO_PAUSED, the cap of 1 open agent PR
 #   (every PR the studio app opened, whichever task opened it), then the
 #   oldest labelled issue that no open PR closes. At the cap, paused or with
-#   nothing to take, the run skips and every ticket keeps its label. On a
+#   nothing to take, the run skips and every ticket keeps its label. On an
+#   agent PR merged or closed, it relays instead: a studio app token
+#   narrowed to Contents write sends the `implementer` repository dispatch,
+#   and the run ends. The Claude Code action, on a pull_request event,
+#   denies pnpm, node and the like, so no model builds on one. On a
 #   take, a studio app token narrowed to Issues write swaps the label for
 #   `agent-working`: the claim, which lasts only as long as the run.
 # - `harness`: model-free steps check out the project's main on
@@ -167,6 +171,24 @@ jobs:
           private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
           permission-issues: write
+
+      # An agent PR merged or closed. The next run waits in the implementer's
+      # concurrency group until this one ends.
+      - name: Relay token
+        id: relay-token
+        if: ${{ steps.pick.outputs.decision == 'relay' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Relay
+        if: ${{ steps.pick.outputs.decision == 'relay' }}
+        env:
+          GH_TOKEN: ${{ steps.relay-token.outputs.token }}
+        run: gh api -X POST "repos/$REPO/dispatches" -f event_type=implementer
 
       # The claim. Last, so a run that fails before it leaves the label alone.
       - name: Claim
