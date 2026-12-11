@@ -11,7 +11,7 @@ Sources were read on 2026-12-11:
 - **Normal?** Probably yes, with medium confidence. Cloudflare documents that deployment changes take time to reach every location. It does not document how long a *new* `workers.dev` hostname takes to serve, or what it answers until then. Alchemy's source says a fresh `workers.dev` URL answers 404 while it propagates, and that this has been "observed to 404 for well over a minute". That is first-party evidence for Alchemy, but it is not Cloudflare's word.
 - **Plan-dependent?** No documented difference between Free and Paid.
 - **Our setup?** It is not a bug on our side, but our setup always meets the gap. Every PR gets a new Worker name, so a new hostname. Alchemy, like wrangler, reports the deploy done and returns a computed URL without waiting for that URL to serve.
-- **Retry window.** Keep retrying on 404 only, for about 2–3 minutes. Vitest's `testTimeout` of 120 s would cut that off unless it is raised, or unless the wait is done once, up front.
+- **Retry window.** Keep retrying on 404 only, for about 2–3 minutes. Vitest's `testTimeout` and `hookTimeout` are both 120 s, so wherever the wait goes, the limit there must be raised.
 
 ## 1. Is it normal?
 
@@ -75,8 +75,8 @@ Wrangler neither probes the URL nor warns about `workers.dev` propagation.
 - **Version preview URLs are no better.** The version preview URL (`<8hex>-{name}.{sub}.workers.dev`, L1686–1695) is also a new hostname on every deploy, and nothing documents that it propagates faster.
 - **Statuses: keep 404 only.** Alchemy's own helper also retries every `5xx` (`Http.ts` L35). Its reason is that bindings are not ready yet, and no Cloudflare source backs that. We have not seen it with KV either. Leave 5xx out until a preview shows it.
 - **Window: about 2–3 minutes on 404**, for example every 5 s for up to 180 s. This rests on Alchemy's "well over a minute" and its own ~2-minute budget (`Webhook.ts` L255–276), and on the ~1 minute seen on #54. No Cloudflare source gives a bound.
-- **Watch the timeouts.** `template/vitest.worker.config.ts` sets `testTimeout: 120_000`. A 2-minute retry inside a test would be killed by Vitest with a timeout, not with the 404. Two ways out:
-  - wait for readiness once, in the stack's `beforeAll` (still under `hookTimeout`, which would need raising), and give each test a short retry;
+- **Watch the timeouts.** `template/vitest.worker.config.ts` sets both `testTimeout` and `hookTimeout` to `120_000`. A 2-minute retry would be killed by Vitest with a timeout, not with the 404, so either way a limit is raised:
+  - wait for readiness once, in the stack's `beforeAll`, with `hookTimeout` raised above the deploy time plus the window, and give each test a short retry;
   - or raise `testTimeout` above the window.
 
 ## Unanswered
