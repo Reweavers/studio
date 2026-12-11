@@ -27,13 +27,19 @@
 #      only by them. Otherwise skip. With --human or --app empty, nobody is
 #      that one. Logins compare without case, as GitHub's do.
 #   2. STUDIO_PAUSED set: skip.
-#   3. The cap: with CAP open agent PRs (the studio app's, whichever task
+#   3. An agent PR merged or closed: relay, while any issue is labelled.
+#      The run sends the `implementer` repository dispatch and builds
+#      nothing itself, so no model runs on a pull_request event: there the
+#      Claude Code action denies pnpm, node and the like, because it can't
+#      confirm that the PR's author, the studio app, has write access.
+#      Nothing labelled: skip.
+#   4. The cap: with CAP open agent PRs (the studio app's, whichever task
 #      opened them), skip, and the tickets keep their labels.
-#   4. The oldest labelled issue, by when it was opened, that no open PR
+#   5. The oldest labelled issue, by when it was opened, that no open PR
 #      closes. None left: skip.
 #
 # Prints, for $GITHUB_OUTPUT:
-#   decision=take|skip
+#   decision=take|relay|skip
 #   reason=<one line, for the run's log>
 # and on take:
 #   issue=<number>
@@ -93,6 +99,13 @@ case "$event" in
 esac
 
 [[ -z "$paused" ]] || skip "STUDIO_PAUSED is set: the human has taken the subscription's limits back."
+
+if [[ "$event" == pull_request ]]; then
+  [[ "$(jq length "$issues")" -gt 0 ]] || skip "No issue is labelled ready-for-agent."
+  echo "decision=relay"
+  echo "reason=An agent PR merged or closed: dispatches the next run, which builds under its own event."
+  exit 0
+fi
 
 agent_prs="$(jq --arg app "$(bare "$app")" '
   map(select($app != "" and ((.author // "") | ascii_downcase | sub("\\[bot\\]$"; "")) == $app)) | length' "$prs")"

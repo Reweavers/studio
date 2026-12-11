@@ -8,8 +8,10 @@
 # slot under the cap, on the `implementer` repository dispatch a finished
 # run sends while labelled issues remain, and on the human's dispatch by
 # hand with `task: implementer`.
-# Every run takes the oldest issue labelled `ready-for-agent`, whichever
-# event started it. Any other label, and any other PR, starts no job.
+# A run takes the oldest issue labelled `ready-for-agent`, except on an
+# agent PR closing: that run only sends the repository dispatch, so no model
+# builds on a pull_request event. Any other label, and any other PR, starts
+# no job.
 
 name: issues
 
