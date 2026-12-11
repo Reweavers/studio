@@ -65,9 +65,10 @@ draft=false
 
 jq -r --arg issue "$issue" --arg draft "$draft" --arg run "$run_url" '
   # The model wrote this text: no HTML, so no forged marker; no @mentions;
-  # no issue references, so it links and closes none.
+  # no issue reference, as #n, GH-n or an issue or PR URL, so it links and
+  # closes none.
   def safe: gsub("\r"; "") | gsub("<"; "&lt;") | gsub("@(?<w>[A-Za-z0-9])"; "@​\(.w)")
-    | gsub("#(?<d>[0-9])"; "#​\(.d)");
+    | gsub("(?<r>#|\\b[Gg][Hh]-|/issues/|/pull/)(?<d>[0-9])"; "\(.r)​\(.d)");
   def oneline: safe | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
   if .outcome == "built" then
     "Closes #\($issue)",
