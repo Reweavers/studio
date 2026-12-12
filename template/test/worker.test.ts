@@ -37,11 +37,11 @@ const Version = Schema.Struct({ id: Schema.String })
 // NOTE: A Worker just created on workers.dev can answer 404 for well over a
 // minute, on its own routes and its assets alike, while its new hostname
 // reaches Cloudflare's edge; each PR's preview is a new Worker, so it meets
-// this every time (docs/research/workers-dev-404-after-deploy.md). So before
-// the tests the app and a Worker route are each asked every 5 seconds for up
-// to 2 minutes, and within a test for up to 10 seconds more. A 404 never
-// reached the Worker, so it counted no visit and is asked again. Any other
-// status fails at once.
+// this every time. So before the tests the app and a Worker route are each
+// asked every 5 seconds for up to 2 minutes, and within a test for up to 10
+// seconds more. A 404 never reached the Worker, so it counted no visit and is
+// asked again. Any other status fails at once. The studio's research notes:
+// https://github.com/Reweavers/studio/blob/main/docs/research/workers-dev-404-after-deploy.md
 const isNotServingYet = (error: HttpClientError.HttpClientError) =>
   error.reason._tag === 'StatusCodeError' &&
   error.reason.response.status === 404
