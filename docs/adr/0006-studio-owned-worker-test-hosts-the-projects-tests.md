@@ -1,0 +1,18 @@
+# The studio-owned Worker test hosts the project's own Worker tests, which it imports from a file the project owns
+
+`test/worker.test.ts` and `vitest.worker.config.ts` are studio-owned files. The Worker test deploys the stack, waits for the Worker to serve, runs the studio's tests, and then calls the default export of `test/worker.project.ts` with `{ test, appUrl, getOk }`: the file's `test`, the app's URL once it serves, and a GET that expects a 2xx and retries a 404 briefly. The project owns that file and writes its own Worker tests there. It can split them into modules, as long as `worker.project.ts` imports them and calls each one. The import is static, so a project without the file fails the types gate and the Worker test, and a project with no Worker tests of its own keeps a function that registers none. The worker config runs only `test/worker.test.ts`, and the worker gate fails if any other `*.test.ts` is under `test/`. Until now the whole file was the project's, so the upgrade left it alone, and #65's fix for a new Worker's 404s reached the scratch project only through a PR copied by hand. Decided in grilling #66 on 2026-12-12.
+
+This reverses ADR 0004 for the Worker test's config: that config is now studio-owned, because it shapes the wait for a new Worker and says which file the Worker test is. `vitest.config.ts` is still the project's.
+
+## Considered Options
+
+- **The studio's tests in a test file of their own, beside the project's.** Each test file deploys the stack, and vitest runs files in parallel, so the two would deploy the same stage at once. Alchemy's test API gives each file its own deploy. It has no way to share one deploy of one stack between files.
+- **A studio-owned module that the project's test file imports and calls.** It works, but a project could drop the call and nothing would notice. With this design the call is in the studio's file, which the ratchet protects.
+- **Files run one after another, each deploying.** Every file would repeat the deploy and the wait. Locally, each file's own destroy would make the next one start cold. And each project file would need its own deploy-and-wait code.
+- **Every `test/worker/*.project.ts` loaded by a glob.** Many project files with nothing listing them. But a project with none would pass silently, and imports from `worker.project.ts` allow many modules anyway.
+- **The stack itself handed to the project's tests.** The stack gives its outputs as soon as the deploy ends, before the Worker serves, so a test that reads its `url` would bring back the 404s. If a project needs more outputs, they are handed over only once the Worker serves.
+
+## Consequences
+
+- The studio's tests in the Worker test: the deploy and the destroy, and the rule that a stage named from outside (`pr-<n>`) outlives the test; the wait for a new Worker to serve; "serves the app" as a 200 answer with an HTML content type; and "answers its version". On a real stage, "answers its version" waits until `/api/version` answers the stack's `versionId` output, and a missing `versionId` fails it. Locally the version id is a random UUID and there is no `versionId` output, so there it only checks that the id isn't empty. The test chooses between the two by reading `ALCHEMY_DEV`. A project that breaks the version contract `prod.yml` relies on now fails its PR, not its production deploy.
+- The upgrade overwrites `worker.test.ts` but never adds `worker.project.ts`, which the project owns. A project made before this change needs `worker.project.ts` before its upgrade PR can pass. Scratch, the only project, gets it from a hand PR first. If more projects come, the upgrade could add a project-owned file the project lacks.

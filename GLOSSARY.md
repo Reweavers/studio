@@ -29,8 +29,12 @@ The repo where the studio is set up: its shared task definitions and its standar
 _Avoid_: home, meta repo, config repo
 
 **Project template**:
-The folder in the studio repo a new project is created from, carrying the baseline checks and the thin wiring that calls the studio's tasks. A project owns its copy from then on, except the baseline checks and that wiring, which stay the studio's.
+The folder in the studio repo a new project is created from, carrying the baseline checks and the thin wiring that calls the studio's tasks. A project owns its copy from then on, except its studio-owned files.
 _Avoid_: template repo, starter, boilerplate, scaffold
+
+**Studio-owned file**:
+A file in a project that only the studio changes, through an upgrade or adoption PR. The project owns every other file.
+_Avoid_: managed file, locked file, protected file
 
 **Scratch project**:
 A project made from the unmodified project template, with no users, that exists only to prove the studio's wiring. Nothing that happens on it counts as evidence for opening the throttle, and it is deleted once a real project is running.
@@ -53,7 +57,7 @@ Every version a project pins exactly: all its dependencies, its lockfile, pnpm a
 _Avoid_: dependencies (as the name for the set), deps, CAFE set (only the part every project shares), versions
 
 **Baseline checks**:
-The automated checks every project must pass on every PR, owned by the studio repo: a project never changes one. A project may add its own checks, and may opt out of a baseline check only through an exemption.
+The automated checks every project must pass on every PR, owned by the studio repo: a project never changes how one judges it, though it may add its own tests to the Worker test. A project may add its own checks, and may opt out of a baseline check only through an exemption.
 _Avoid_: baseline (alone), gates (as the name for the set), CI, quality bar
 
 **Exception list**:
@@ -63,6 +67,10 @@ _Avoid_: exemptions file, allowlist, ignore list, baseline file
 **Exemption**:
 A project opting out of one baseline check entirely, with the reason recorded in its repo. Only the human grants one.
 _Avoid_: exception (for a whole project), waiver, override
+
+**Worker test**:
+The baseline check that deploys a project and tests it over HTTP once it serves: locally on every PR, and against the PR's preview. The studio's tests in it cover what the studio relies on; a project adds its own in a file it owns, which the Worker test runs after them.
+_Avoid_: e2e test, integration test, smoke check (the check a production deploy runs)
 
 **Studio app**:
 The single identity every run acts as on the git host and ticket tracker, distinct from the human, so that a run's changes are attributable and can trigger further runs.
