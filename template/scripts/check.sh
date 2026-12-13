@@ -29,8 +29,9 @@ trap 'rm -rf "$alchemy_home" "$output"' EXIT
 # The Worker gate first fails on any test file under test/ but the Worker
 # test: vitest.worker.config.ts runs only that one, since each test file
 # deploys the stack and two would deploy the same stage at once. A project's
-# own Worker tests go in test/worker.project.ts (ADR 0006).
-worker_one_file='strays="$(find test -name "*.test.ts" ! -path test/worker.test.ts | sort)"; if [[ -n "$strays" ]]; then echo "The Worker test is test/worker.test.ts alone, so these would not run:" $strays "- call their tests from test/worker.project.ts."; exit 1; fi'
+# own Worker tests go in test/worker.project.ts (ADR 0006). $strays is left
+# unquoted so the files print on one line.
+worker_no_stray_tests='strays="$(find test -name "*.test.ts" ! -path test/worker.test.ts | sort)"; if [[ -n "$strays" ]]; then echo "The Worker test is test/worker.test.ts alone, so these would not run:" $strays "- call their tests from test/worker.project.ts."; exit 1; fi'
 
 # name | files | command. `files` names the parser that reads, from the
 # command's output, the files a per-file gate fails on; a whole-project gate
@@ -47,7 +48,7 @@ checks=(
   "lint|unix|pnpm exec oxlint --deny-warnings --format unix ."
   "effect|unix|pnpm exec effect-tsgo patch --no-typescript --oxlint >&2 && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings --format unix ."
   "unit||pnpm exec vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=html --coverage.reporter=lcovonly"
-  "worker||$worker_one_file; env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose"
+  "worker||$worker_no_stray_tests; env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose"
 )
 
 # The files a per-file gate's output names, one per line, from the project
