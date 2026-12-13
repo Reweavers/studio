@@ -130,6 +130,25 @@ case_caller_renamed() {
   git mv .github/workflows/pr.yml .github/workflows/old-pr.yml
   expected='.github/workflows/pr.yml: studio-owned'
 }
+# The Worker test and its config are studio-owned; the project's own Worker
+# tests, in test/worker.project.ts, are the project's (ADR 0006).
+case_worker_test_changed() {
+  write test/worker.test.ts 'deploy and test'
+  base
+  write test/worker.test.ts 'deploy, and test less'
+  expected='test/worker.test.ts: studio-owned'
+}
+case_worker_config_changed() {
+  write vitest.worker.config.ts 'export default {}'
+  base
+  write vitest.worker.config.ts 'export default { test: {} }'
+  expected='vitest.worker.config.ts: studio-owned'
+}
+case_allow_project_worker_tests_changed() {
+  write test/worker.project.ts 'export default () => {}'
+  base
+  write test/worker.project.ts 'export default () => undefined'
+}
 case_allow_upgrade_changes_caller() {
   base
   write .github/workflows/pr.yml 'name: pr, upgraded'

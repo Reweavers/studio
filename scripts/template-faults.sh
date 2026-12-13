@@ -21,6 +21,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/template-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 faults=(install format types lint lint_correctness effect unit worker worker_remote
+  worker_stray_test worker_no_project_tests
   format_listed types_listed lint_listed lint_listed_other effect_listed unit_exempt
   unit_own_reporters)
 
@@ -79,6 +80,21 @@ fault_worker_remote() {
   perl -0pi -e 's/\.pipe\(retainInProduction\)/.pipe(\n  Alchemy.remote(),\n  retainInProduction,\n)/' \
     alchemy.run.ts
 }
+fault_worker_stray_test() {
+  # A second Worker test file, which would deploy the same stage at once as
+  # test/worker.test.ts. A project's Worker tests go in test/worker.project.ts.
+  cat >test/extra.test.ts <<'EOF'
+import { expect, test } from 'vitest'
+
+test('runs', () => {
+  expect(1).toBe(1)
+})
+EOF
+}
+fault_worker_no_project_tests() {
+  # The project's own Worker tests are gone: the Worker test can't run them.
+  rm test/worker.project.ts
+}
 # A per-file gate passes when every file it fails on is listed, and fails
 # when one isn't. Each lists the file its gate's fault breaks.
 list() { printf '%s\n' "$2" >>"checks/exceptions/$1.txt"; }
@@ -105,6 +121,10 @@ expected_gates_effect_listed=
 expected_gates_unit_exempt=
 expected_text_unit_exempt='EXEMPT  unit'
 expected_gates_unit_own_reporters=
+
+# The import of test/worker.project.ts breaks the types gate as well.
+expected_gates_worker_no_project_tests='types worker'
+expected_text_worker_stray_test='test/extra.test.ts'
 
 # The files the baseline checks and automated review read from the unit gate.
 coverage_files='coverage/coverage-summary.json coverage/lcov.info'
@@ -162,7 +182,8 @@ expect_files clean "$expected_files_clean" || result=1
 for fault in "${selected[@]}"; do
   reset
   "fault_$fault"
-  if git diff --quiet; then
+  # A new file counts as a change, so untracked files are compared too.
+  if [[ -z "$(git status --porcelain)" ]]; then
     echo "WRONG $fault: the fault changed nothing"
     result=1
     continue

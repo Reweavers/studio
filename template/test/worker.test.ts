@@ -10,9 +10,18 @@ import * as HttpIncomingMessage from 'effect/http/HttpIncomingMessage'
 import { expect } from 'vitest'
 
 import * as Cloudflare from '@alchemy.run/cloudflare'
+import { resolveDev } from '@alchemy.run/test/Core'
 import * as Test from '@alchemy.run/test/Vitest'
 
 import Stack from '../alchemy.run'
+import projectTests from './worker.project'
+
+// NOTE: The Worker test. Studio-owned, as are vitest.worker.config.ts and
+// scripts/check.sh, which run it: a project never changes this file, and the
+// studio changes it in upgrade PRs. It deploys the stack, waits for it to
+// serve and runs the studio's tests, which cover what the studio's workflows
+// rely on. Then it runs the project's own Worker tests, in
+// test/worker.project.ts, which the project owns (ADR 0006).
 
 // NOTE: No `dev` flag here: `ALCHEMY_DEV=1` runs this file on local workerd, and
 // with it unset the same file deploys to a real stage and tests that.
@@ -31,7 +40,6 @@ const stack = beforeAll(deploy(Stack))
 
 afterAll.skipIf(stageNamedOutside)(destroy(Stack))
 
-const Visits = Schema.Struct({ visits: Schema.Number })
 const Version = Schema.Struct({ id: Schema.String })
 
 // NOTE: A Worker just created on workers.dev can answer 404 for well over a
@@ -76,24 +84,15 @@ const appUrl = beforeAll(
   { timeout: 270_000 },
 )
 
-const getVisits = (url: string) =>
-  getOk(`${url}/api/visits`).pipe(
-    Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Visits)),
+const getVersion = (url: string, retry = retryBriefly) =>
+  getOk(`${url}/api/version`, retry).pipe(
+    Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Version)),
   )
 
-test(
-  'counts each visit',
-  Effect.gen(function* () {
-    const url = yield* appUrl
-
-    const first = yield* getVisits(url)
-    const second = yield* getVisits(url)
-
-    // A preview stage keeps its count from earlier pushes, so the count is
-    // compared with the one before it rather than with 1.
-    expect(second.visits).toBe(first.visits + 1)
-  }),
-)
+// On a real stage `/api/version` answers the version serving the request.
+// Locally Alchemy gives no versionId output, and the binding answers a random
+// id each time workerd starts.
+const local = resolveDev({})
 
 test(
   'serves the app',
@@ -102,21 +101,59 @@ test(
 
     const response = yield* getOk(url)
 
-    expect(yield* response.text).toContain('<div id="root">')
+    // Any frontend: a page, not the template's markup.
+    expect(response.headers['content-type']).toMatch(/^text\/html/)
   }),
 )
 
-test(
-  'answers its version',
+test.skipIf(!local)(
+  'answers a version',
   Effect.gen(function* () {
     const url = yield* appUrl
 
-    const version = yield* getOk(`${url}/api/version`).pipe(
-      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Version)),
-    )
+    const version = yield* getVersion(url)
 
-    // Whether it is this deploy's version is prod.yml's question: right after
-    // a deploy, the one before can still answer.
     expect(version.id).not.toBe('')
   }),
 )
+
+// The studio's prod.yml waits until `/api/version` answers the stack's
+// versionId output, so a project must provide both: a PR whose preview breaks
+// either fails here, not in its production deploy. Right after a deploy the
+// version before can still answer, as it does on every push to a PR after the
+// first, so it is asked every 5 seconds for up to 2 minutes.
+test.skipIf(local)(
+  'answers the version it deployed',
+  Effect.gen(function* () {
+    const url = yield* appUrl
+    const { versionId } = yield* stack
+    if (versionId === undefined) {
+      return yield* Effect.die(
+        new Error(
+          'The stack has no versionId output, which prod.yml needs: see alchemy.run.ts',
+        ),
+      )
+    }
+
+    const answered = yield* getVersion(url).pipe(
+      Effect.repeat({
+        until: ({ id }) => id === versionId,
+        ...retryUntilServing,
+      }),
+    )
+
+    expect(answered.id).toBe(versionId)
+  }),
+  { timeout: 150_000 },
+)
+
+// What test/worker.project.ts is given: the file's `test`, the app's URL once
+// it serves, and a GET that expects a 2xx and asks again for a few seconds
+// while the edge answers 404.
+export interface WorkerTestContext {
+  readonly test: Test.TestApi['test']
+  readonly appUrl: typeof appUrl
+  readonly getOk: (url: string) => ReturnType<typeof getOk>
+}
+
+projectTests({ test, appUrl, getOk: url => getOk(url) })

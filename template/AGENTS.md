@@ -12,7 +12,7 @@ Domain vocabulary, deployment steps, local conventions that differ from Effect U
 
 - `src/`: the Effect UI app. `src/main.ts` mounts it in the browser, and each component sits beside its `.story.test.ts` and `.scene.test.ts`. `src/worker.ts` is the Cloudflare Worker entry: it answers `/api/*` and hands every other request to the app's static assets.
 - `alchemy.run.ts`: the Alchemy stack. It declares the Website, its bindings and the state store, which is on disk under `ALCHEMY_DEV=1` and in the Cloudflare account otherwise.
-- `test/`: Worker tests. They deploy the stack and call it over HTTP.
+- `test/`: the Worker test, which deploys the stack and calls it over HTTP. The studio owns `test/worker.test.ts`, which checks what the studio's workflows rely on and then runs this project's own Worker tests from `test/worker.project.ts`. Add Worker tests there, or in modules it calls: the Worker gate fails on any other test file under `test/`.
 
 ### Deploys
 
@@ -24,7 +24,7 @@ The stack is named after the project, from `package.json`'s `name`: the state st
 
 Run `pnpm check` before you finish; `scripts/check.sh` lists the gates it runs. Warnings fail. The Worker gate runs with no Cloudflare credentials, from the environment or `~/.alchemy`, so a resource that needs the real cloud (one marked `Alchemy.remote()`) fails it.
 
-The studio owns `scripts/check.sh`, the check configs and the caller workflows, and changes them through upgrade and adoption PRs: a PR that changes one fails the checks job. Make a failing check pass by changing the code.
+The studio owns `scripts/check.sh`, the check configs, the Worker test and its config, and the caller workflows, and changes them through upgrade and adoption PRs: a PR that changes one fails the checks job. Make a failing check pass by changing the code.
 
 A file on an exception list in `checks/exceptions/` is one a check isn't enforced on yet. A file you change must pass every check even if it is listed, and you take it off the list in the same PR. Never add a file to a list or add an exemption: only the human does. `checks/README.md` has the rules.
 
