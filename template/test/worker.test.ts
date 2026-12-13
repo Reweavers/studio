@@ -89,9 +89,8 @@ const getVersion = (url: string, retry = retryBriefly) =>
     Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Version)),
   )
 
-// On a real stage `/api/version` answers the version serving the request.
-// Locally Alchemy gives no versionId output, and the binding answers a random
-// id each time workerd starts.
+// Whether this run is on local workerd, decided as Test.make decides it: by
+// `ALCHEMY_TEST_DEV`, else `ALCHEMY_DEV`.
 const local = resolveDev({})
 
 test(
@@ -102,30 +101,29 @@ test(
     const response = yield* getOk(url)
 
     // Any frontend: a page, not the template's markup.
+    expect(response.status).toBe(200)
     expect(response.headers['content-type']).toMatch(/^text\/html/)
   }),
 )
 
-test.skipIf(!local)(
-  'answers a version',
-  Effect.gen(function* () {
-    const url = yield* appUrl
-
-    const version = yield* getVersion(url)
-
-    expect(version.id).not.toBe('')
-  }),
-)
-
 // The studio's prod.yml waits until `/api/version` answers the stack's
-// versionId output, so a project must provide both: a PR whose preview breaks
-// either fails here, not in its production deploy. Right after a deploy the
-// version before can still answer, as it does on every push to a PR after the
-// first, so it is asked every 5 seconds for up to 2 minutes.
-test.skipIf(local)(
-  'answers the version it deployed',
+// versionId output, so a project must provide both, and on a real stage a PR
+// that breaks either fails here, not in its production deploy. Right after a
+// deploy the version before can still answer, as it does on every push to a
+// PR after the first, so it is asked again as long as the Worker was waited
+// for. Locally Alchemy gives no versionId output, and the binding answers a
+// random id each time workerd starts, so there any id will do.
+test(
+  'answers its version',
   Effect.gen(function* () {
     const url = yield* appUrl
+
+    if (local) {
+      const version = yield* getVersion(url)
+      expect(version.id).not.toBe('')
+      return
+    }
+
     const { versionId } = yield* stack
     if (versionId === undefined) {
       return yield* Effect.die(
@@ -134,15 +132,13 @@ test.skipIf(local)(
         ),
       )
     }
-
-    const answered = yield* getVersion(url).pipe(
+    const version = yield* getVersion(url).pipe(
       Effect.repeat({
         until: ({ id }) => id === versionId,
         ...retryUntilServing,
       }),
     )
-
-    expect(answered.id).toBe(versionId)
+    expect(version.id).toBe(versionId)
   }),
   { timeout: 150_000 },
 )
