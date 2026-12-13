@@ -26,7 +26,7 @@ cases=(
   changed_file added_file removed_file
   up_to_date stamp_only_differs
   executable_bit project_files_untouched no_stamp_yet
-  real_template
+  real_template worker_test_follows
 )
 
 # ── Helpers for building a case ────────────────────────────────────────────
@@ -158,6 +158,30 @@ changed .github/studio-stamp.json'
     same .github/workflows/pr.yml
     same scripts/check.sh
     [[ -x scripts/check.sh ]] || problem "scripts/check.sh isn't executable"
+    stamp_is "$NEW"
+  }
+}
+
+# The real template: a project whose Worker test predates the split, with its
+# own tests in it, takes the studio's Worker test and config. Its own Worker
+# tests, in test/worker.project.ts, stay as they are (ADR 0006).
+case_worker_test_follows() {
+  rm -rf "$work/template" "$work/project"
+  cp -Rp "$studio_root/template" "$work/template"
+  rm -rf "$work/template/node_modules"
+  cp -Rp "$work/template" "$work/project"
+  cd "$work/project"
+  stamp_text "$OLD" >.github/studio-stamp.json
+  write test/worker.test.ts "test('the project's own test')"
+  write vitest.worker.config.ts 'export default {}'
+  write test/worker.project.ts 'export default () => {}'
+  expected='changed test/worker.test.ts
+changed vitest.worker.config.ts
+changed .github/studio-stamp.json'
+  check_after() {
+    same test/worker.test.ts
+    same vitest.worker.config.ts
+    [[ "$(cat test/worker.project.ts)" == 'export default () => {}' ]] || problem "test/worker.project.ts followed the template"
     stamp_is "$NEW"
   }
 }
