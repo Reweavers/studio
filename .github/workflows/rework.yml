@@ -1,0 +1,550 @@
+# Rework after a failed review, reusable. Every project's `pr.yml` calls it
+# at `@main` from its `rework` job, after `review`, as a later job of the
+# same run, only on an agent PR: the studio app's, on a `studio/` branch.
+# It respects STUDIO_PAUSED: the gate checks it before any model starts, and
+# a paused run skips cleanly.
+#
+# Three jobs, so the model never holds a token that can post:
+#
+# - `gate`: model-free. It reads the PR as it is now, its commits, the
+#   studio app's `automated review` check run on the head the event named,
+#   and the studio app's cap comments, with the run's own token, and
+#   scripts/rework-gate.sh decides: the actor check, STUDIO_PAUSED, an agent
+#   PR but never an adoption or upgrade PR, a head that hasn't moved, a
+#   failed review, no `ready-for-human` label, no commit the human pushed,
+#   then the cap of 3 rounds counted from the `Studio-Rework: <n>` trailers,
+#   3 more for each time the human re-armed it. It also writes the blocking
+#   findings of the latest review report on that head, which the harness
+#   fixes and a hand-over quotes.
+# - `harness`: on `run`, model-free steps check out the PR's head, install
+#   it, and gather what the model reads: the blocking findings and the
+#   ticket the PR closes. Then Claude Code, through the Claude Code GitHub
+#   Action in automation mode, with a 45-minute timeout, fixes only those
+#   findings until `pnpm check` passes, reading `AGENTS.md`, the standards
+#   and the code, and answers `fixed` or `stuck`. Its only GitHub token is
+#   the run's own, which can't write, and the checkout keeps no credentials.
+#   Model-free steps then run `pnpm check` (the head's scripts/check.sh,
+#   which the checks job keeps unchanged) and commit the working tree as
+#   the studio app with the trailer `Studio-Rework: <n>`, into a bundle for
+#   `post`.
+# - `post`: model-free, the only job that writes to the PR. A studio app
+#   token narrowed to Contents and Pull requests write. On `hand-over`, it
+#   labels the PR `ready-for-human` and comments the findings that still
+#   stand, under the hidden `<!-- studio:rework-cap -->` the gate counts.
+#   On `run`, in a clean checkout, scripts/rework-guard.sh refuses a commit
+#   that adds an exception-list line or an exemption, or changes a workflow
+#   or a studio-owned file. If
+#   the model fixed the findings, `pnpm check` passed and the guard passed
+#   the commit, it pushes that one commit, only if the PR's head is still
+#   the one the run began from. Otherwise it pushes nothing, comments why
+#   and labels the PR `ready-for-human`. On a failure anywhere, not a
+#   cancel, it posts the studio's failure comment on the PR.
+#
+# Its push re-runs the PR's checks, preview and review, which can fail and
+# start the next round. That push also cancels this run, in pr.yml's per-PR
+# concurrency group, so pushing is the post job's last step, and a
+# cancelled run posts no failure comment.
+#
+# The task definition, tasks/rework/, the standards and the scripts are read
+# from the studio repo at this workflow's own commit (job.workflow_sha), so
+# they always match this wiring.
+#
+# The actor check: a run starts only when the event's actor, and whoever
+# re-ran it, is the human or the studio app, named by the organisation
+# variables STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN.
+#
+# It receives the OAuth token and the studio app's key, and nothing else:
+# the caller passes both by name. The caller's job must grant the run's own
+# token Contents, Pull requests, Issues and Checks read.
+
+name: rework
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
+        required: true
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the posting job only, never the harness."
+        required: true
+
+permissions:
+  contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the gate an empty list.
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  BRANCH: ${{ github.event.pull_request.head.ref }}
+
+jobs:
+  gate:
+    name: gate
+    # Who may start a run; scripts/rework-gate.sh checks again, with the rest.
+    if: >-
+      github.event_name == 'pull_request'
+      && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      pull-requests: read
+      issues: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      round: ${{ steps.gate.outputs.round }}
+      rounds: ${{ steps.gate.outputs.rounds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: scripts/rework-gate.sh
+          sparse-checkout-cone-mode: false
+
+      # The PR now, its commits, the review's conclusion on the event's head,
+      # the cap comments so far, and the latest report's blocking findings.
+      # Only the studio app's check runs, reports and comments count: anyone
+      # can type a marker.
+      - name: What the gate reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rework"
+          gh api "repos/$REPO/pulls/$PR" \
+            --jq '{author: .user.login, branch: .head.ref, head: .head.sha, labels: [.labels[].name]}' >"$RUNNER_TEMP/pr.json"
+          gh api --paginate "repos/$REPO/pulls/$PR/commits?per_page=100" \
+            --jq '.[] | {sha, author: (.author.login // ""), committer: (.committer.login // ""), message: .commit.message}' |
+            jq -s . >"$RUNNER_TEMP/commits.json"
+          app="$(tr '[:upper:]' '[:lower:]' <<<"${APP%\[bot\]}")"
+          review="$(gh api -X GET "repos/$REPO/commits/$HEAD_SHA/check-runs" -f check_name='automated review' -f filter=all |
+            jq -r --arg app "$app" '[.check_runs[] | select(.app.slug == $app)] | sort_by(.id) | last | .conclusion // ""')"
+          echo "review=$review" >"$RUNNER_TEMP/review.txt"
+          gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[]' | jq -s . >"$RUNNER_TEMP/comments.json"
+          jq --arg app "$APP" '[.[] | select($app != "" and .user.login == $app and (.body | startswith("<!-- studio:rework-cap -->")))] | length' \
+            "$RUNNER_TEMP/comments.json" >"$RUNNER_TEMP/handovers.txt"
+          # The last review report on the head, and its Blocking section:
+          # review-report.sh writes it up to the next heading, or the line
+          # that says a blocking finding fails the check.
+          gh api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" --jq '.[]' | jq -s . >"$RUNNER_TEMP/reviews.json"
+          jq -r --arg app "$APP" --arg sha "$HEAD_SHA" '
+            [.[] | select($app != "" and .user.login == $app and (.body | type) == "string")
+                 | select(.body | startswith("<!-- studio:review-report \($sha) -->\n"))]
+            | last | .body // ""' "$RUNNER_TEMP/reviews.json" |
+            awk '/^### Blocking$/ { on = 1; next } on && (/^### / || /^A blocking finding fails/ || /^\*\*Coverage/) { exit } on' \
+              >"$RUNNER_TEMP/rework/findings.md"
+          echo "Commits: $(jq length "$RUNNER_TEMP/commits.json"); automated review: ${review:-missing}; cap hand-overs: $(cat "$RUNNER_TEMP/handovers.txt")."
+
+      - name: Gate
+        id: gate
+        env:
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          PAUSED: ${{ vars.STUDIO_PAUSED }}
+        run: |
+          bash .studio/scripts/rework-gate.sh --actor "$ACTOR" --rerun-by "$RERUN_BY" \
+            --human "$HUMAN" --app "$APP" --paused "$PAUSED" \
+            --pr "$RUNNER_TEMP/pr.json" --event-head "$HEAD_SHA" --commits "$RUNNER_TEMP/commits.json" \
+            --review "$(sed -n 's/^review=//p' "$RUNNER_TEMP/review.txt")" \
+            --handovers "$(cat "$RUNNER_TEMP/handovers.txt")" | tee "$RUNNER_TEMP/gate.txt"
+          decision="$(sed -n 's/^decision=//p' "$RUNNER_TEMP/gate.txt")"
+          if [[ "$decision" != skip && ! -s "$RUNNER_TEMP/rework/findings.md" ]]; then
+            echo "::error::automated review failed on $HEAD_SHA, but its review report has no blocking findings to read."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/gate.txt" >>"$GITHUB_OUTPUT"
+          echo "**Rework:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")" >>"$GITHUB_STEP_SUMMARY"
+
+      - if: ${{ steps.gate.outputs.decision == 'run' || steps.gate.outputs.decision == 'hand-over' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rework-findings
+          path: ${{ runner.temp }}/rework/findings.md
+          retention-days: 7
+          if-no-files-found: error
+
+  harness:
+    name: harness
+    needs: gate
+    if: ${{ needs.gate.outputs.decision == 'run' }}
+    runs-on: ubuntu-latest
+    # The harness step's 45 minutes, the model-free `pnpm check` and the
+    # install.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+      checks: ${{ steps.check.outputs.checks }}
+      refused: ${{ steps.commit.outputs.refused }}
+    env:
+      ROUND: ${{ needs.gate.outputs.round }}
+    steps:
+      # The commit the event named, which the gate found still the PR's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      # The task definition and the standards, at this workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            tasks/rework
+            standards
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rework-findings
+          path: .rework
+
+      # Model-free. The ticket the PR closes, without its comments, as review
+      # reads it: nobody's comments.
+      - name: What rework reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '.rework/\n.studio/\n' >>.git/info/exclude
+          # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+          query='query($owner: String!, $name: String!, $number: Int!) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) { closingIssuesReferences(first: 5) { nodes { number title body } } }
+            }
+          }'
+          gh api graphql -f query="$query" -f owner="${REPO%%/*}" -f name="${REPO#*/}" -F number="$PR" \
+            --jq '.data.repository.pullRequest.closingIssuesReferences.nodes' |
+            jq -r 'if length == 0 then "# Ticket\n\nThe PR closes no ticket.\n"
+              else .[] | "# Ticket #\(.number): \(.title)\n\n\(.body // "(no description)")\n" end' >.rework/issue.md
+          echo "Rework round $ROUND reads $(grep -c '^1\. \*\*' .rework/findings.md || true) blocking findings."
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # The pin and the instructions from the task definition: the model and
+      # effort in its front matter, the instructions after it. Settings come
+      # from the runner's user only, never the checkout's `.claude/`, and no
+      # MCP server.
+      - name: Task definition
+        id: task
+        run: |
+          task=.studio/tasks/rework/task.md
+          front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
+          model="$(sed -n 's/^model: *//p' <<<"$front")"
+          effort="$(sed -n 's/^effort: *//p' <<<"$front")"
+          if [[ -z "$model" || -z "$effort" ]]; then
+            echo "::error::$task's front matter must name a model and an effort."
+            exit 1
+          fi
+          schema="$(jq -c . .studio/tasks/rework/outcome.schema.json)"
+          if [[ "$schema" == *"'"* ]]; then
+            echo "::error::tasks/rework/outcome.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            exit 1
+          fi
+          tools=Read,Glob,Grep,Edit,Write,Bash
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "args=--model $model --effort $effort --setting-sources user --tools $tools --allowedTools $tools --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "prompt<<$delimiter"
+            awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
+            echo "$delimiter"
+          } >>"$GITHUB_OUTPUT"
+          echo "Rework runs $model at $effort effort."
+
+      # The model edits files and runs commands, `pnpm check` among them. It
+      # holds no token that writes: the run's own can only read, and the
+      # checkout kept no credentials. On a pull_request event the action
+      # denies pnpm, node and the like when it can't confirm the PR's author
+      # has write access, as it can't for an app; restrict_untrusted_prs
+      # turns that off, because the gate let only the studio app's own PR
+      # through, with every commit the studio app's: the same code the
+      # implementer runs. allowed_bots lets the action run when the studio
+      # app's push started the run.
+      - name: Harness
+        id: harness
+        timeout-minutes: 45
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          prompt: ${{ steps.task.outputs.prompt }}
+          claude_args: ${{ steps.task.outputs.args }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
+          restrict_untrusted_prs: "false"
+
+      - name: Outcome file
+        id: outcome
+        env:
+          OUTCOME: ${{ steps.harness.outputs.structured_output }}
+        run: |
+          printf '%s\n' "$OUTCOME" >"$RUNNER_TEMP/outcome.json"
+          outcome="$(jq -r 'if type == "object" and (.outcome == "fixed" or .outcome == "stuck") then .outcome else empty end' \
+            "$RUNNER_TEMP/outcome.json" 2>/dev/null || true)"
+          if [[ -z "$outcome" ]]; then
+            echo "::error::The harness step gave no outcome."
+            exit 1
+          fi
+          # The model's summary, for the run's page only: nothing posts it.
+          {
+            echo "### Rework round $ROUND: $outcome"
+            echo
+            jq -r '.summary // ""' "$RUNNER_TEMP/outcome.json" | sed 's/</\&lt;/g'
+          } >>"$GITHUB_STEP_SUMMARY"
+          echo "outcome=$outcome" >>"$GITHUB_OUTPUT"
+
+      # Model-free: `pnpm check` as the head's scripts/check.sh has it, not
+      # the working tree's, on the tree as the model left it. The model ran
+      # code in this checkout, so this only decides whether to push: the
+      # PR's own checks judge the pushed commit afresh. The model's inputs go
+      # first, so the gates see only the project. The copy sits alone in
+      # `.studio/`, one folder below the checkout's root, as the script
+      # expects.
+      - name: pnpm check
+        id: check
+        if: ${{ steps.outcome.outputs.outcome == 'fixed' }}
+        run: |
+          rm -rf .rework .studio
+          mkdir .studio
+          git show "$HEAD_SHA:scripts/check.sh" >.studio/check.sh
+          if bash .studio/check.sh; then
+            echo "checks=passed" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::pnpm check failed: nothing is pushed, and the PR goes to the human."
+            echo "checks=failed" >>"$GITHUB_OUTPUT"
+          fi
+
+      # Model-free: the working tree as one commit by the studio app on the
+      # head, whatever the model did to git, with the round's trailer, and as
+      # a bundle for `post`, which judges it in a clean checkout. No hook
+      # runs.
+      - name: Commit
+        id: commit
+        if: ${{ steps.check.outputs.checks == 'passed' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
+          rm -rf .rework .studio
+          git reset -q --soft "$HEAD_SHA"
+          git add -A
+          if git diff --cached --quiet "$HEAD_SHA"; then
+            echo "refused=The model answered fixed, but changed no file." >>"$GITHUB_OUTPUT"
+            echo "::warning::The model answered fixed, but changed no file."
+            exit 0
+          fi
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+          git -c core.hooksPath=/dev/null -c user.name="$APP" -c user.email="$email" \
+            commit -q --no-verify -m "Rework round $ROUND: fix automated review's blocking findings on ${HEAD_SHA:0:7}" \
+            -m "Studio-Rework: $ROUND"
+          git update-ref refs/heads/rework HEAD
+          mkdir -p "$RUNNER_TEMP/rework"
+          git bundle create "$RUNNER_TEMP/rework/rework.bundle" "$HEAD_SHA..refs/heads/rework"
+          git show --stat --format='%h %s' HEAD
+
+      - if: ${{ steps.commit.outcome == 'success' && steps.commit.outputs.refused == '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rework
+          path: ${{ runner.temp }}/rework/rework.bundle
+          retention-days: 7
+          if-no-files-found: error
+
+  post:
+    name: post
+    needs: [gate, harness]
+    # Not on a cancel: a cancelled run is most often one this rework's own
+    # push, or the human's, replaced, and it has nothing to say.
+    if: >-
+      ${{ !cancelled() && needs.gate.result != 'skipped'
+        && (needs.gate.result != 'success' || needs.gate.outputs.decision != 'skip') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DECISION: ${{ needs.gate.outputs.decision }}
+      ROUND: ${{ needs.gate.outputs.round }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+    steps:
+      - name: Studio app token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The guard and the failure comment, at this workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/rework-guard.sh
+            scripts/studio-owned.txt
+            .github/actions/failure-comment
+          sparse-checkout-cone-mode: false
+
+      - if: ${{ needs.gate.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rework-findings
+          path: ${{ runner.temp }}/findings
+
+      # At the cap: the label first, so a re-run of a half-done hand-over
+      # skips at the label and never posts a second cap comment, which would
+      # re-arm the cap. The findings are the review report's own text, which
+      # review-report.sh already made safe to post.
+      - name: Hand over at the cap
+        if: ${{ needs.gate.result == 'success' && env.DECISION == 'hand-over' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ROUNDS: ${{ needs.gate.outputs.rounds }}
+        run: |
+          gh pr edit "$PR" -R "$REPO" --add-label ready-for-human
+          {
+            echo "<!-- studio:rework-cap -->"
+            echo "**Rework stopped at the cap:** $ROUNDS rounds, and \`automated review\` still fails on ${HEAD_SHA:0:7}. These blocking findings still stand:"
+            echo
+            cat "$RUNNER_TEMP/findings/findings.md"
+            echo
+            echo "The PR is labelled \`ready-for-human\`. To give rework 3 more rounds, remove the label and use \"Re-run all jobs\" on this run in Actions. [Run]($RUN_URL)"
+          } >"$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" -R "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+          echo "PR #$PR: at the cap, handed to the human." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - if: ${{ needs.harness.result == 'success' && needs.harness.outputs.checks == 'passed' && needs.harness.outputs.refused == '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rework
+          path: ${{ runner.temp }}/rework
+
+      - if: ${{ needs.harness.result == 'success' && needs.harness.outputs.checks == 'passed' && needs.harness.outputs.refused == '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: project
+          persist-credentials: false
+
+      # In a checkout no model ran code in: the rework commit, and the guard
+      # on it. The breaches go to the log only: their paths are the model's.
+      - name: Guard
+        id: guard
+        if: ${{ needs.harness.result == 'success' && needs.harness.outputs.checks == 'passed' && needs.harness.outputs.refused == '' }}
+        working-directory: project
+        run: |
+          git fetch -q "$RUNNER_TEMP/rework/rework.bundle" refs/heads/rework:refs/heads/rework
+          if [[ "$(git rev-list --count "$HEAD_SHA..rework")" != 1 || "$(git rev-parse rework^)" != "$HEAD_SHA" ]]; then
+            echo "::error::The bundle isn't one commit on $HEAD_SHA."
+            exit 1
+          fi
+          status=0
+          out="$(bash ../.studio/scripts/rework-guard.sh --base "$HEAD_SHA" --head rework)" || status=$?
+          if ((status == 0)); then
+            echo "$out"
+            echo "verdict=pass" >>"$GITHUB_OUTPUT"
+          elif ((status != 1)); then
+            echo "::error::The guard couldn't judge the rework commit: $out"
+            exit 1
+          else
+            echo "::warning::The rework commit breaks what no model may do:"
+            echo "$out"
+            echo "refused=The rework commit makes $(wc -l <<<"$out" | tr -d ' ') changes no model may: exception-list lines, exemptions, workflows or studio-owned files. The run's log names them." >>"$GITHUB_OUTPUT"
+            echo "verdict=refused" >>"$GITHUB_OUTPUT"
+          fi
+
+      # Nothing to push: the model was stuck, `pnpm check` failed, it changed
+      # nothing, or the guard refused the commit. The PR goes to the human.
+      - name: Hand over
+        id: handover
+        if: >-
+          ${{ needs.harness.result == 'success'
+            && (needs.harness.outputs.outcome == 'stuck' || needs.harness.outputs.checks == 'failed'
+              || needs.harness.outputs.refused != '' || steps.guard.outputs.verdict == 'refused') }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REASON: >-
+            ${{ needs.harness.outputs.outcome == 'stuck'
+              && 'The model answered that it is stuck on a blocking finding; the run''s page has its reason.'
+              || needs.harness.outputs.checks == 'failed'
+              && '`pnpm check` failed after its fixes.'
+              || needs.harness.outputs.refused || steps.guard.outputs.refused }}
+        run: |
+          gh pr edit "$PR" -R "$REPO" --add-label ready-for-human
+          {
+            echo "**Rework round $ROUND pushed nothing.** $REASON"
+            echo
+            echo "The PR is labelled \`ready-for-human\`. [Run]($RUN_URL)"
+          } >"$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" -R "$REPO" --body-file "$RUNNER_TEMP/comment.md"
+          echo "PR #$PR: round $ROUND handed to the human." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The one commit, only onto the head the run began from: the lease
+      # refuses the push if the branch moved, even back to an older commit.
+      # Last: the push starts the PR's next run, which cancels this one.
+      - name: Push
+        if: ${{ steps.guard.outputs.verdict == 'pass' }}
+        working-directory: project
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          now="$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)"
+          if [[ "$now" != "$HEAD_SHA" ]]; then
+            echo "::warning::The PR's head moved from $HEAD_SHA to $now while rework ran: nothing is pushed, and the newer push's run decides."
+            exit 0
+          fi
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          echo "PR #$PR: rework round $ROUND pushed." >>"$GITHUB_STEP_SUMMARY"
+          git -c http.extraheader="AUTHORIZATION: basic $basic" push -q \
+            --force-with-lease="refs/heads/$BRANCH:$HEAD_SHA" \
+            "https://github.com/$REPO.git" "refs/heads/rework:refs/heads/$BRANCH"
+
+      - name: Failure comment
+        if: >-
+          ${{ !cancelled() && steps.token.outputs.token != ''
+            && (failure() || needs.gate.result == 'failure' || needs.harness.result == 'failure') }}
+        uses: ./.studio/.github/actions/failure-comment
+        with:
+          token: ${{ steps.token.outputs.token }}
+          number: ${{ github.event.pull_request.number }}
+          task: Rework
+          reason: >-
+            ${{ needs.gate.result != 'success'
+              && format('The gate ended {0}, so nothing was reworked.', needs.gate.result)
+              || needs.harness.result != 'success' && needs.harness.result != 'skipped'
+              && format('The harness job ended {0}, so nothing was pushed.', needs.harness.result)
+              || 'Handing the PR over, or pushing the rework commit, failed.' }}
+
+      # The gate or harness failed and the comment ran: the run is red.
+      - if: ${{ !cancelled() && (needs.gate.result == 'failure' || needs.harness.result == 'failure') }}
+        run: exit 1

@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "summary"],
+  "properties": {
+    "outcome": {
+      "enum": ["fixed", "stuck"],
+      "description": "fixed: the fixes are in the working tree. stuck: a blocking finding can not be fixed without breaking a rule of this task, or needs a decision only the human can make."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "fixed: each blocking finding and how it was fixed, one line each, and whether pnpm check passed. stuck: which finding, and why, in one or two sentences."
+    }
+  }
+}

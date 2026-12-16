@@ -4,7 +4,8 @@
 # Callers hold only triggers, concurrency, permissions and named secrets. The
 # job names `checks` and `preview` are a contract: the ruleset requires
 # `checks / pnpm check` and `preview / deploy and test`. The `review` job sets
-# the check run `automated review`, which is not required.
+# the check run `automated review`, which is not required. The `rework` job
+# runs only on an agent PR whose review failed.
 
 name: pr
 
@@ -42,6 +43,31 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+
+  # Rework, after a failed review of an agent PR: the studio app's, on a
+  # `studio/` branch. `automated review` is a check run the review posts, not
+  # a job result, so rework.yml's gate reads whether it failed, and checks
+  # the rest: STUDIO_PAUSED, never
+  # an adoption or upgrade PR, no `ready-for-human`, no push by the human,
+  # and the cap of 3 rounds. It rides this run's per-PR group, so its own
+  # push, which starts the next round's checks and review, ends it. The
+  # OAuth token and the studio app's key only. Its own token reads the PR,
+  # its checks and the ticket it closes; the studio app's token, minted
+  # inside, pushes and posts.
+  rework:
+    needs: review
+    if: >-
+      github.event.pull_request.user.login == vars.STUDIO_APP_LOGIN
+      && startsWith(github.event.pull_request.head.ref, 'studio/')
+    uses: Reweavers/studio/.github/workflows/rework.yml@main
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
