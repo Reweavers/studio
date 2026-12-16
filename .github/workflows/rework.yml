@@ -24,17 +24,19 @@
 #   and the code, and answers `fixed` or `stuck`. Its only GitHub token is
 #   the run's own, which can't write, and the checkout keeps no credentials.
 #   Model-free steps then run `pnpm check` (the head's scripts/check.sh,
-#   which the checks job keeps unchanged) and commit the working tree as
-#   the studio app with the trailer `Studio-Rework: <n>`, into a bundle for
-#   `post`.
+#   which the checks job keeps unchanged) and commit the working tree into
+#   a bundle for `post`. Only that commit's files count: the model ran code
+#   in this VM, so its message and authorship can't be trusted.
 # - `post`: model-free, the only job that writes to the PR. A studio app
 #   token narrowed to Contents and Pull requests write. On `hand-over`, it
 #   labels the PR `ready-for-human` and comments the findings that still
 #   stand, under the hidden `<!-- studio:rework-cap -->` the gate counts.
-#   On `run`, in a clean checkout, scripts/rework-guard.sh refuses a commit
-#   that adds an exception-list line or an exemption, or changes a workflow
-#   or a studio-owned file. If
-#   the model fixed the findings, `pnpm check` passed and the guard passed
+#   On `run`, in a clean checkout, it makes the commit anew from the
+#   bundle's files alone, as the studio app with the trailer
+#   `Studio-Rework: <n>`, and scripts/rework-guard.sh refuses one that adds
+#   an exception-list line or an exemption, or changes a workflow or a
+#   studio-owned file. If the model fixed the findings, `pnpm check` passed
+#   and the guard passed
 #   the commit, it pushes that one commit, only if the PR's head is still
 #   the one the run began from. Otherwise it pushes nothing, comments why
 #   and labels the PR `ready-for-human`. On a failure anywhere, not a
@@ -213,6 +215,7 @@ jobs:
           sparse-checkout: |
             tasks/rework
             standards
+            scripts/studio-owned.txt
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -342,16 +345,13 @@ jobs:
             echo "checks=failed" >>"$GITHUB_OUTPUT"
           fi
 
-      # Model-free: the working tree as one commit by the studio app on the
-      # head, whatever the model did to git, with the round's trailer, and as
-      # a bundle for `post`, which judges it in a clean checkout. No hook
-      # runs.
+      # Model-free: the working tree as one commit on the head, whatever the
+      # model did to git, as a bundle for `post`. Only its files count: post
+      # makes the commit anew, with the message and author, in a clean
+      # checkout. No hook runs.
       - name: Commit
         id: commit
         if: ${{ steps.check.outputs.checks == 'passed' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           rm -rf .rework .studio
           git reset -q --soft "$HEAD_SHA"
@@ -361,10 +361,8 @@ jobs:
             echo "::warning::The model answered fixed, but changed no file."
             exit 0
           fi
-          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
-          git -c core.hooksPath=/dev/null -c user.name="$APP" -c user.email="$email" \
-            commit -q --no-verify -m "Rework round $ROUND: fix automated review's blocking findings on ${HEAD_SHA:0:7}" \
-            -m "Studio-Rework: $ROUND"
+          git -c core.hooksPath=/dev/null -c user.name=rework -c user.email=rework@invalid \
+            commit -q --no-verify -m "Rework round $ROUND, its files only"
           git update-ref refs/heads/rework HEAD
           mkdir -p "$RUNNER_TEMP/rework"
           git bundle create "$RUNNER_TEMP/rework/rework.bundle" "$HEAD_SHA..refs/heads/rework"
@@ -458,18 +456,32 @@ jobs:
           path: project
           persist-credentials: false
 
-      # In a checkout no model ran code in: the rework commit, and the guard
-      # on it. The breaches go to the log only: their paths are the model's.
+      # In a checkout no model ran code in: the rework commit made anew from
+      # the bundle's files alone, by the studio app on the head with the
+      # round's trailer the gate counts, whatever the bundle's commit says;
+      # then the guard on it. The breaches go to the log only: their paths
+      # are the model's.
       - name: Guard
         id: guard
         if: ${{ needs.harness.result == 'success' && needs.harness.outputs.checks == 'passed' && needs.harness.outputs.refused == '' }}
         working-directory: project
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
-          git fetch -q "$RUNNER_TEMP/rework/rework.bundle" refs/heads/rework:refs/heads/rework
-          if [[ "$(git rev-list --count "$HEAD_SHA..rework")" != 1 || "$(git rev-parse rework^)" != "$HEAD_SHA" ]]; then
+          git fetch -q "$RUNNER_TEMP/rework/rework.bundle" refs/heads/rework:refs/heads/bundled
+          if [[ "$(git rev-list --count "$HEAD_SHA..bundled")" != 1 || "$(git rev-parse bundled^)" != "$HEAD_SHA" ]]; then
             echo "::error::The bundle isn't one commit on $HEAD_SHA."
             exit 1
           fi
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+          commit="$(GIT_AUTHOR_NAME="$APP" GIT_AUTHOR_EMAIL="$email" \
+            GIT_COMMITTER_NAME="$APP" GIT_COMMITTER_EMAIL="$email" \
+            git commit-tree "$(git rev-parse 'bundled^{tree}')" -p "$HEAD_SHA" \
+            -m "Rework round $ROUND: fix automated review's blocking findings on ${HEAD_SHA:0:7}" \
+            -m "Studio-Rework: $ROUND")"
+          git update-ref refs/heads/rework "$commit"
+          git log -1 --format='%h %an%n%B' rework
           status=0
           out="$(bash ../.studio/scripts/rework-guard.sh --base "$HEAD_SHA" --head rework)" || status=$?
           if ((status == 0)); then
