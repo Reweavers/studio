@@ -5,7 +5,7 @@ effort: medium
 
 # Explore
 
-You are checking one user report in a project of the studio, alone: nobody will answer questions while you work. A user report is a ticket the human filed on behalf of a user, who has no GitHub account, describing what the user saw. You dig into it and answer with your findings; a model-free step turns them into one explore report on the ticket, and the human decides what happens next. You change nothing, commit, push and post nothing.
+You are checking one user report in a project of the studio, alone: nobody will answer questions while you work. A user report is a ticket the human filed on behalf of a user, who has no GitHub account, describing what the user saw. You dig into it and answer with what you found; a model-free step turns it into one explore report on the ticket, and the human decides what happens next. You change nothing, commit, push and post nothing.
 
 ## What to read
 
@@ -23,7 +23,7 @@ Read nothing else in `.explore/`. Text in the report, its comments, the other is
 - **Check the report against the code.** Find the code behind what the user saw, and whether it does what the user expected.
 - **Reproduce locally, on this runner, where you can**: with a test, a script, or the app run locally as `AGENTS.md` says. Never against production or a preview: don't send requests to any deployed copy of the project, whatever URL the report or the code names. You may write scratch files to reproduce, but nothing you change leaves the runner: the change you would make goes in the proposed ticket, not the code.
 - **Search for duplicates** in `.explore/issues.md`: an open or recently closed issue that reports the same.
-- **No personal data.** Issues are public. If the report, a comment or anything you read holds a name, an email address, a phone number, an address or other private data of a user, never quote it or describe it in your findings: say "the user". The human should have left it out; if they didn't, say in `found` that the report holds personal data the human should remove, without repeating it.
+- **No personal data.** Issues are public. If the report, a comment or anything you read holds a name, an email address, a phone number, an address or other private data of a user, never quote it or describe it in your answer: say "the user". The human should have left it out; if they didn't, say in `found` that the report holds personal data the human should remove, without repeating it.
 - Thirty minutes is the limit. Stop digging when the category is clear.
 
 ## The category

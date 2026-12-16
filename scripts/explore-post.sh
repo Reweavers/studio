@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# Explore's posting step, the text half: from the harness step's findings
+# Explore's posting step, the text half: from the harness step's outcome
 # file, the explore report and the label swap. Model-free, and it posts
 # nothing: the workflow does that.
 #
 # Usage:
-#   scripts/explore-post.sh --findings FILE --issue N --run-url URL --text OUT
+#   scripts/explore-post.sh --outcome FILE --issue N --run-url URL --text OUT
 #
-# The findings file is the harness step's structured output
-# (tasks/explore/findings.schema.json):
+# The outcome file is the harness step's structured output
+# (tasks/explore/outcome.schema.json):
 #   { "category": "easy-call" | "needs-human" | "needs-info" | "not-a-bug"
 #                 | "likely-duplicate",
 #     "found": "…", "reproduction": "…", "cause": "…",
@@ -30,17 +30,17 @@
 #   add=needs-info|ready-for-human
 #   remove=<comma-separated labels to take off: agent-working and the other>
 # It never adds `ready-for-agent`: who may apply it is a dial, starting at
-# the human only. A findings file it won't post from exits 1 with the
+# the human only. An outcome file it won't post from exits 1 with the
 # reason, and writes nothing.
 
 set -euo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 1; }
 
-findings="" issue="" run_url="" text=""
+outcome="" issue="" run_url="" text=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --findings) findings="$2" ;;
+    --outcome) outcome="$2" ;;
     --issue) issue="$2" ;;
     --run-url) run_url="$2" ;;
     --text) text="$2" ;;
@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift 2 || die "$1 needs a value"
 done
-[[ -f "$findings" && "$issue" =~ ^[0-9]+$ && -n "$text" ]] || die "usage: see the comment at the top of $0"
+[[ -f "$outcome" && "$issue" =~ ^[0-9]+$ && -n "$text" ]] || die "usage: see the comment at the top of $0"
 
 jq -e --argjson issue "$issue" '
   def text: type == "string" and test("\\S");
@@ -61,10 +61,10 @@ jq -e --argjson issue "$issue" '
   and (.category != "needs-info" or (.questions | length > 0))
   and (.category != "likely-duplicate" or (.duplicates | length > 0))
   and (.category != "easy-call" or ((.ticket.title | text) and (.ticket.body | text)))
-' "$findings" >/dev/null 2>&1 ||
-  die "the findings file isn't findings: a known category, what was found and how it was reproduced as text, the cause as text, questions as a list of text (one at least for needs-info), duplicates as a list of other issues' numbers (one at least for likely-duplicate), and a ticket with a title and body (both filled for easy-call)"
+' "$outcome" >/dev/null 2>&1 ||
+  die "the outcome file isn't an outcome: a known category, what was found and how it was reproduced as text, the cause as text, questions as a list of text (one at least for needs-info), duplicates as a list of other issues' numbers (one at least for likely-duplicate), and a ticket with a title and body (both filled for easy-call)"
 
-category="$(jq -r .category "$findings")"
+category="$(jq -r .category "$outcome")"
 
 jq -r --arg run "$run_url" '
   # The model wrote this text: no HTML, so no forged marker; no @mentions;
@@ -101,7 +101,7 @@ jq -r --arg run "$run_url" '
     end),
     "",
     "Posted by [explore](\($run)). The model wrote the report above; a model-free step posted it."
-' "$findings" >"$text"
+' "$outcome" >"$text"
 
 if [[ "$category" == needs-info ]]; then
   add=needs-info remove=agent-working,ready-for-human
