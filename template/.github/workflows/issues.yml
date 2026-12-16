@@ -10,8 +10,15 @@
 # hand with `task: implementer`.
 # A run takes the oldest issue labelled `ready-for-agent`, except on an
 # agent PR closing: that run only sends the repository dispatch, so no model
-# builds on a pull_request event. Any other label, and any other PR, starts
-# no job.
+# builds on a pull_request event.
+#
+# Explore starts when `needs-triage` is applied to an issue: by the human,
+# by the "User report" issue form at creation, or by the studio app, which
+# applies it again to start the next run while labelled issues remain. Also
+# on the human's dispatch by hand with `task: explore`. Never on an issue
+# merely opening. A run takes the oldest issue labelled `needs-triage`.
+#
+# Any other label, and any other PR, starts no job.
 
 name: issues
 
@@ -29,15 +36,16 @@ on:
       task:
         description: The task to run.
         type: choice
-        options: [implementer]
+        options: [implementer, explore]
         default: implementer
 
-# One implementer group per project, never cancelled: a run always finishes
-# and releases its claim, and GitHub keeps only the newest waiting run,
-# which takes the oldest labelled issue as any other would. The actor check
-# is in the group too, so nobody else's event replaces a waiting run. Every
-# other event gets a group of its own and touches nothing; the implementer's
-# pick checks the actors again, and whoever re-ran a run.
+# One implementer group and one explore group per project, never cancelled:
+# a run always finishes and releases its claim, and GitHub keeps only the
+# newest waiting run, which takes the oldest labelled issue as any other
+# would. The actor check is in the group too, so nobody else's event
+# replaces a waiting run. Every other event gets a group of its own and
+# touches nothing; each task's pick checks the actors again, and whoever
+# re-ran a run.
 concurrency:
   group: >-
     ${{ (github.event_name == 'issues' && github.event.label.name == 'ready-for-agent'
@@ -49,6 +57,11 @@ concurrency:
       || github.event_name == 'workflow_dispatch' && inputs.task == 'implementer'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
       && format('{0}-implementer', github.repository)
+      || (github.event_name == 'issues' && github.event.label.name == 'needs-triage'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      || github.event_name == 'workflow_dispatch' && inputs.task == 'explore'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
+      && format('{0}-explore', github.repository)
       || format('{0}-issues-{1}', github.repository, github.run_id) }}
   cancel-in-progress: false
 
@@ -74,6 +87,23 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+
+  # The OAuth token and the studio app's key only. Its own token reads the
+  # code and the issues; the studio app's tokens, minted inside, claim, post
+  # and start the next run.
+  explore:
+    if: >-
+      github.event_name == 'issues' && github.event.label.name == 'needs-triage'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      || github.event_name == 'workflow_dispatch' && inputs.task == 'explore'
+        && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+    uses: Reweavers/studio/.github/workflows/explore.yml@main
+    permissions:
+      contents: read
+      issues: read
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}

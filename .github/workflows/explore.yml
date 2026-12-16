@@ -1,0 +1,473 @@
+# Explore, reusable. Every project's `issues.yml` calls it at `@main`: when
+# `needs-triage` is applied to an issue, by the human, by the "User report"
+# issue form at creation, or by the studio app starting the next run; and on
+# the human's dispatch by hand with `task: explore`. Never on an issue merely
+# opening. It respects STUDIO_PAUSED: the pick checks it before anything is
+# claimed, and a paused run skips cleanly.
+#
+# Four jobs, so the model never holds a token that can post:
+#
+# - `pick`: model-free. It reads the open issues labelled `needs-triage`,
+#   with their comments and who last edited what, with the run's own token,
+#   and scripts/explore-pick.sh decides: the actor check, STUDIO_PAUSED,
+#   then the oldest labelled issue whose latest explore report is not newer
+#   than the human's last edit or comment. Paused or with nothing to take,
+#   the run skips and every issue keeps its label. On a take, a studio app
+#   token narrowed to Contents read and Issues write swaps the label for
+#   `agent-working`: the claim, the implementer's too, which lasts only as
+#   long as the run.
+# - `harness`: model-free steps check out the project's main, install it,
+#   and gather what the model reads: the issue with only the human's and the
+#   studio app's comments, and the project's open issues and those closed in
+#   the last 90 days, for the duplicate search. Then Claude Code, through the
+#   Claude Code GitHub Action in automation mode, with a 30-minute timeout,
+#   checks the report against the code and reproduces it locally where it
+#   can, reading `AGENTS.md` and the code, and answers with its findings.
+#   It is read-only on code: its only GitHub token is the run's own, which
+#   can't write, the checkout keeps no credentials, and nothing from the
+#   working tree leaves the runner but the findings. The runner holds no
+#   Cloudflare credentials; the task definition forbids sending requests to
+#   production or a preview, and quoting personal data.
+# - `post`: model-free, the only job that writes to the project. A studio
+#   app token narrowed to Contents read and Issues write.
+#   scripts/explore-post.sh turns the findings into one explore report, with
+#   its category, and the label swap: it removes `agent-working` and leaves
+#   `needs-info` (needs info from the user) or `ready-for-human` (every
+#   other category). It never applies `ready-for-agent`, edits the issue
+#   body, pushes or closes an issue, and its token can do none but the
+#   first. On a failure anywhere after the claim, cancelling included, it
+#   removes `agent-working` and posts the studio's failure comment on the
+#   issue. Nothing retries: the human re-applies `needs-triage`.
+# - `next`: after a run that posted its report, while any issue is labelled
+#   `needs-triage`, it starts the next run by taking `needs-triage` off the
+#   oldest such issue and applying it again, as the studio app, so that
+#   `issues.yml` hears a `labeled` event. Its token has Issues write only: a
+#   repository dispatch would need Contents write, a workflow dispatch
+#   Actions write. A run that skipped or failed starts none, so the queue
+#   can't loop, and a failure that would fail every report (the
+#   subscription's limit, say) stops at one.
+#
+# Duplicate work: the caller's one explore concurrency group per project,
+# never cancelled; GitHub keeps one waiting run, the newest, and each run
+# takes the oldest labelled issue anyway. The claim, and skipping an issue
+# whose latest explore report is newer than the human's last word on it.
+#
+# The task definition, tasks/explore/, and the scripts are read from the
+# studio repo at this workflow's own commit (job.workflow_sha), so they
+# always match this wiring.
+#
+# The actor check: a run starts only when the event's actor, and whoever
+# re-ran it, is the human or the studio app. Named by the organisation
+# variables STUDIO_HUMAN_LOGIN and STUDIO_APP_LOGIN.
+#
+# It receives the OAuth token and the studio app's key, and nothing else:
+# the caller passes both by name. The caller's job must grant the run's own
+# token Contents and Issues read.
+
+name: explore
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
+        required: true
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the claim, posting and the next run, never the harness."
+        required: true
+
+permissions:
+  contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the pick an empty list.
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+
+jobs:
+  pick:
+    name: pick
+    # Who may start a run; scripts/explore-pick.sh checks again, with the
+    # rest.
+    if: >-
+      (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
+      && (github.triggering_actor == vars.STUDIO_HUMAN_LOGIN || github.triggering_actor == vars.STUDIO_APP_LOGIN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    outputs:
+      claimed: ${{ steps.claim.outputs.claimed }}
+      issue: ${{ steps.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/explore-pick.sh
+            scripts/lib/logins.sh
+          sparse-checkout-cone-mode: false
+
+      # The open issues labelled `needs-triage`, with who filed and last
+      # edited each, and their latest 100 comments: enough to find the latest
+      # explore report and the human's last word.
+      - name: The queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # shellcheck disable=SC2016 # GraphQL variables, not the shell's
+          query='query($owner: String!, $name: String!, $endCursor: String) {
+            repository(owner: $owner, name: $name) {
+              issues(states: OPEN, labels: ["needs-triage"], first: 50, after: $endCursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes {
+                  number title createdAt lastEditedAt author { login } editor { login }
+                  comments(last: 100) {
+                    nodes { createdAt lastEditedAt body author { login } editor { login } }
+                  }
+                }
+              }
+            }
+          }'
+          gh api graphql --paginate -f query="$query" -f owner="${REPO%%/*}" -f name="${REPO#*/}" \
+            --jq '.data.repository.issues.nodes[]
+              | {number, title, created: .createdAt, author: (.author.login // ""),
+                 edited: .lastEditedAt, editor: .editor.login,
+                 comments: [.comments.nodes[] | {created: .createdAt, edited: .lastEditedAt, body,
+                   author: (.author.login // ""), editor: .editor.login}]}' |
+            jq -s . >"$RUNNER_TEMP/issues.json"
+          echo "Labelled needs-triage: $(jq -r 'map("#\(.number)") | join(", ") | if . == "" then "none" else . end' "$RUNNER_TEMP/issues.json")"
+
+      - name: Pick
+        id: pick
+        env:
+          LABEL: ${{ github.event.label.name }}
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          PAUSED: ${{ vars.STUDIO_PAUSED }}
+        run: |
+          bash .studio/scripts/explore-pick.sh --event "$GITHUB_EVENT_NAME" --label "$LABEL" \
+            --actor "$ACTOR" --rerun-by "$RERUN_BY" --human "$HUMAN" --app "$APP" --paused "$PAUSED" \
+            --issues "$RUNNER_TEMP/issues.json" | tee "$RUNNER_TEMP/pick.txt"
+          cat "$RUNNER_TEMP/pick.txt" >>"$GITHUB_OUTPUT"
+          echo "**Explore:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")" >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Studio app token
+        id: token
+        if: ${{ steps.pick.outputs.decision == 'take' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-issues: write
+
+      # The claim. Last, so a run that fails before it leaves the label alone.
+      - name: Claim
+        id: claim
+        if: ${{ steps.pick.outputs.decision == 'take' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ISSUE: ${{ steps.pick.outputs.issue }}
+        run: |
+          gh issue edit "$ISSUE" -R "$REPO" --remove-label needs-triage --add-label agent-working
+          echo "claimed=true" >>"$GITHUB_OUTPUT"
+
+  harness:
+    name: harness
+    needs: pick
+    if: ${{ needs.pick.outputs.claimed == 'true' }}
+    runs-on: ubuntu-latest
+    # The harness step's 30 minutes and the install.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+    env:
+      ISSUE: ${{ needs.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      # The task definition, at this workflow's own commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            tasks/explore
+          sparse-checkout-cone-mode: false
+
+      # Model-free. The user report, and only the human's and the studio
+      # app's comments on it; nobody else's. For the duplicate search, the
+      # other open issues and those closed in the last 90 days, each
+      # description cut at 3000 characters. Issues only: the PR list skips
+      # pull requests.
+      - name: What explore reads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
+          mkdir -p .explore
+          printf '.explore/\n.studio/\n' >>.git/info/exclude
+          gh api "repos/$REPO/issues/$ISSUE" >"$RUNNER_TEMP/issue.json"
+          gh api --paginate "repos/$REPO/issues/$ISSUE/comments?per_page=100" --jq '.[]' | jq -s . >"$RUNNER_TEMP/comments.json"
+          jq -r --slurpfile comments "$RUNNER_TEMP/comments.json" --arg human "$HUMAN" --arg app "$APP" '
+            def lower: ascii_downcase | sub("\\[bot\\]$"; "");
+            "# User report #\(.number): \(.title)\n\n\(.body // "(no description)")\n",
+            ($comments[0][]
+              | select(($human != "" and (.user.login | lower) == ($human | lower))
+                  or ($app != "" and (.user.login | lower) == ($app | lower)))
+              | "## Comment by \(if (.user.login | lower) == ($human | lower) then "the human" else "the studio app" end), \(.created_at)\n\n\(.body)\n")
+          ' "$RUNNER_TEMP/issue.json" >.explore/issue.md
+          since="$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            gh api --paginate -X GET "repos/$REPO/issues" -f state=open -f per_page=100 --jq '.[]'
+            gh api --paginate -X GET "repos/$REPO/issues" -f state=closed -f since="$since" -f per_page=100 --jq '.[]'
+          } | jq -s -r --argjson issue "$ISSUE" --arg since "$since" '
+            map(select(.pull_request == null and .number != $issue
+              and (.state == "open" or (.closed_at // "") >= $since)))
+            | sort_by(.number) | reverse
+            | if length == 0 then "No other open or recently closed issue." else .[] |
+                "## #\(.number), \(if .state == "open" then "open" else "closed \(.closed_at[0:10])" end): \(.title)\n\n\((.body // "(no description)") | .[0:3000])\n"
+              end
+          ' >.explore/issues.md
+          echo "Explore reads #$ISSUE, $(grep -c '^## Comment by' .explore/issue.md || true) comments and $(grep -c '^## #' .explore/issues.md || true) other issues."
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+
+      # The pin and the instructions from the task definition: the model and
+      # effort in its front matter, the instructions after it. Settings come
+      # from the runner's user only, never the checkout's `.claude/`, and no
+      # MCP server: the project's `.mcp.json` names its dev server's.
+      - name: Task definition
+        id: task
+        run: |
+          task=.studio/tasks/explore/task.md
+          front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
+          model="$(sed -n 's/^model: *//p' <<<"$front")"
+          effort="$(sed -n 's/^effort: *//p' <<<"$front")"
+          if [[ -z "$model" || -z "$effort" ]]; then
+            echo "::error::$task's front matter must name a model and an effort."
+            exit 1
+          fi
+          schema="$(jq -c . .studio/tasks/explore/findings.schema.json)"
+          if [[ "$schema" == *"'"* ]]; then
+            echo "::error::tasks/explore/findings.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            exit 1
+          fi
+          tools=Read,Glob,Grep,Edit,Write,Bash
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "args=--model $model --effort $effort --setting-sources user --tools $tools --allowedTools $tools --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "prompt<<$delimiter"
+            awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
+            echo "$delimiter"
+          } >>"$GITHUB_OUTPUT"
+          echo "Explore runs $model at $effort effort."
+
+      # The model reads, runs tests and writes scratch files to reproduce; it
+      # holds no token that writes: the run's own can only read, and the
+      # checkout kept no credentials. Nothing it changes leaves the runner.
+      # allowed_bots lets the action run when the studio app started the run:
+      # the actor check above already decided who may start one.
+      - name: Harness
+        id: harness
+        timeout-minutes: 30
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          prompt: ${{ steps.task.outputs.prompt }}
+          claude_args: ${{ steps.task.outputs.args }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
+
+      - name: Findings file
+        env:
+          FINDINGS: ${{ steps.harness.outputs.structured_output }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/explore"
+          printf '%s\n' "$FINDINGS" >"$RUNNER_TEMP/explore/findings.json"
+          category="$(jq -r 'if type == "object" then .category // empty else empty end' "$RUNNER_TEMP/explore/findings.json" 2>/dev/null || true)"
+          if [[ -z "$category" ]]; then
+            echo "::error::The harness step gave no findings."
+            exit 1
+          fi
+          echo "The harness step found $category."
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: explore
+          path: ${{ runner.temp }}/explore/
+          retention-days: 7
+          if-no-files-found: error
+
+  post:
+    name: post
+    needs: [pick, harness]
+    # After a claim, whatever happened to the harness, cancelling included:
+    # the claim lasts only as long as the run.
+    if: ${{ always() && needs.pick.outputs.claimed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      posted: ${{ steps.posted.outputs.posted }}
+    env:
+      ISSUE: ${{ needs.pick.outputs.issue }}
+    steps:
+      # always(): in a cancelled run too, which must still release its claim.
+      - name: Studio app token
+        id: token
+        if: ${{ always() }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-issues: write
+
+      # The text script and the failure comment, at this workflow's own commit.
+      - if: ${{ always() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .studio
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/explore-post.sh
+            .github/actions/failure-comment
+          sparse-checkout-cone-mode: false
+
+      - if: ${{ needs.harness.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: explore
+          path: ${{ runner.temp }}/explore
+
+      - name: Explore report
+        id: text
+        if: ${{ needs.harness.result == 'success' }}
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          bash .studio/scripts/explore-post.sh --findings "$RUNNER_TEMP/explore/findings.json" --issue "$ISSUE" \
+            --run-url "$RUN_URL" --text "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
+
+      # One comment and one label swap: nothing else this token could do
+      # touches the issue's body, state or the code.
+      - name: Post the report
+        if: ${{ steps.text.outputs.add != '' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          ADD: ${{ steps.text.outputs.add }}
+          REMOVE: ${{ steps.text.outputs.remove }}
+          CATEGORY: ${{ steps.text.outputs.category }}
+        run: |
+          url="$(gh issue comment "$ISSUE" -R "$REPO" --body-file "$RUNNER_TEMP/report.md")"
+          gh issue edit "$ISSUE" -R "$REPO" --remove-label "$REMOVE" --add-label "$ADD"
+          echo "#$ISSUE: $CATEGORY, labelled $ADD. $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Posted
+        id: posted
+        if: ${{ steps.text.outputs.add != '' }}
+        run: echo "posted=true" >>"$GITHUB_OUTPUT"
+
+      # The claim released, then the failure comment, so the comment is the
+      # issue's latest word.
+      - name: Release the claim
+        if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: gh issue edit "$ISSUE" -R "$REPO" --remove-label agent-working
+
+      - name: Failure comment
+        if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
+        uses: ./.studio/.github/actions/failure-comment
+        with:
+          token: ${{ steps.token.outputs.token }}
+          number: ${{ needs.pick.outputs.issue }}
+          task: Explore
+          reason: >-
+            ${{ needs.harness.result != 'success'
+              && format('The harness job ended {0}, so no explore report was posted. `agent-working` is removed.', needs.harness.result)
+              || 'Posting the explore report failed. `agent-working` is removed; the report may have been posted without its label.' }}
+          retry: Apply `needs-triage` again to start a new run.
+
+      # The failure comment ran: the run is red.
+      - if: ${{ always() && steps.posted.outputs.posted != 'true' }}
+        run: exit 1
+
+  next:
+    name: next
+    needs: [pick, post]
+    if: ${{ needs.post.outputs.posted == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+    steps:
+      - name: Labelled issues left
+        id: left
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          oldest="$(gh api -X GET "repos/$REPO/issues" -f labels=needs-triage -f state=open \
+            -f sort=created -f direction=asc -f per_page=100 \
+            --jq '[.[] | select(.pull_request == null) | .number] | first // empty')"
+          echo "The oldest issue labelled needs-triage: ${oldest:-none}"
+          echo "oldest=$oldest" >>"$GITHUB_OUTPUT"
+
+      - name: Studio app token
+        id: token
+        if: ${{ steps.left.outputs.oldest != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-issues: write
+
+      # The studio app's `labeled` event starts the next run, which waits in
+      # the explore concurrency group until this one ends and takes the
+      # oldest issue with something new to explore, whichever this was.
+      # Applying a label an issue already carries fires no event, so it comes
+      # off first.
+      - name: Start the next run
+        if: ${{ steps.left.outputs.oldest != '' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OLDEST: ${{ steps.left.outputs.oldest }}
+        run: |
+          gh api -X DELETE "repos/$REPO/issues/$OLDEST/labels/needs-triage" --silent
+          if ! gh api -X POST "repos/$REPO/issues/$OLDEST/labels" -f 'labels[]=needs-triage' --silent; then
+            echo "::error::#$OLDEST lost needs-triage and didn't get it back: apply it again by hand."
+            exit 1
+          fi
+          echo "Applied needs-triage to #$OLDEST again: the next run starts."
