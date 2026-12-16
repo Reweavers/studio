@@ -53,8 +53,8 @@ breach() {
 # files_in REV DIR SUFFIX: the names, less SUFFIX, of DIR's files at REV.
 files_in() { git ls-tree --name-only "$1" "$2/" | sed -n "s|^$2/\(.*\)$3\$|\1|p"; }
 
-# list_at REV CHECK: CHECK's exception list at REV, one path per line.
-list_at() { { git show "$1:checks/exceptions/$2.txt" 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | sort -u; }
+# shellcheck source=lib/exception-lists.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/exception-lists.sh"
 
 for check in $(files_in "$head" checks/exceptions '\.txt'); do
   while IFS= read -r path; do

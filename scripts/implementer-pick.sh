@@ -78,11 +78,8 @@ skip() {
   exit 0
 }
 
-# A login, as GraphQL gives an app (`slug`) or REST does (`slug[bot]`), in
-# lower case: GitHub logins ignore case.
-bare() { tr '[:upper:]' '[:lower:]' <<<"${1%\[bot\]}"; }
-# is LOGIN WHO: LOGIN is WHO's login, and WHO's login is set.
-is() { [[ -n "$2" && "$(bare "$1")" == "$(bare "$2")" ]]; }
+# shellcheck source=lib/logins.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/logins.sh"
 studio() { is "$1" "$human" || is "$1" "$app"; }
 
 # The actor check.

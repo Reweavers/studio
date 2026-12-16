@@ -99,6 +99,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ratchet-verdict.sh
+            scripts/lib/exception-lists.sh
             scripts/studio-owned.txt
           sparse-checkout-cone-mode: false
 

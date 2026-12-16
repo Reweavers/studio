@@ -117,7 +117,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .studio
           persist-credentials: false
-          sparse-checkout: scripts/implementer-pick.sh
+          sparse-checkout: |
+            scripts/implementer-pick.sh
+            scripts/lib/logins.sh
           sparse-checkout-cone-mode: false
 
       # The open issues labelled `ready-for-agent`, and the open PRs with
