@@ -1,5 +1,5 @@
-# Sourced, not run: comparing GitHub logins. Read by implementer-pick.sh and
-# rework-gate.sh.
+# Sourced, not run: comparing GitHub logins. Read by implementer-pick.sh,
+# explore-pick.sh and rework-gate.sh.
 
 # A login, as GraphQL gives an app (`slug`) or REST does (`slug[bot]`), in
 # lower case: GitHub logins ignore case.
