@@ -109,7 +109,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .studio
           persist-credentials: false
-          sparse-checkout: scripts/rework-gate.sh
+          sparse-checkout: |
+            scripts/rework-gate.sh
+            scripts/lib/logins.sh
           sparse-checkout-cone-mode: false
 
       # The PR now, its commits, the review's conclusion on the event's head,
@@ -410,6 +412,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/rework-guard.sh
+            scripts/lib/exception-lists.sh
             scripts/studio-owned.txt
             .github/actions/failure-comment
           sparse-checkout-cone-mode: false

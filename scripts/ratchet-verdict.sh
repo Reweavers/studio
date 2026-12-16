@@ -101,8 +101,8 @@ changed="$(awk -F'\t' '$1 !~ /^D/ { print $NF }' <<<"$diff" | sort -u)"
 # its old path.
 changed_from="$(awk -F'\t' '$1 ~ /^[MTR]/ { print $2 }' <<<"$diff" | sort -u)"
 
-# list_at REV CHECK: CHECK's exception list at REV, one path per line.
-list_at() { { git show "$1:checks/exceptions/$2.txt" 2>/dev/null || true; } | sed '/^[[:space:]]*$/d' | sort -u; }
+# shellcheck source=lib/exception-lists.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/exception-lists.sh"
 
 # per_file_checks: the checks that judge files one by one.
 per_file_checks() { awk -F'\t' '$2 == "file" { print $1 }' "$results/checks"; }
