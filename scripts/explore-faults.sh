@@ -11,9 +11,9 @@
 #   or skip); on `take`, the issue must be $issue. The output must contain
 #   $expected, if set.
 # - The posting step, scripts/explore-post.sh: a case `post_*` gives the
-#   harness's findings file. The explore report must contain $expected and
+#   harness's outcome file. The explore report must contain $expected and
 #   not $unexpected, and the label swap must add $add. No case may add
-#   `ready-for-agent`. A case `refuse_*` must exit non-zero, for a findings
+#   `ready-for-agent`. A case `refuse_*` must exit non-zero, for an outcome
 #   file the step won't post from.
 #
 # Usage: scripts/explore-faults.sh [case ...]   (default: every case)
@@ -33,6 +33,7 @@ cases=(
   pick_outsider_comment_after_report_passed_over pick_app_comment_after_report_passed_over
   pick_outsider_edit_after_report_passed_over pick_latest_report_counts
   pick_marker_from_outsider_not_a_report pick_report_by_graphql_login_counts
+  pick_outsider_issue_passed_over pick_app_issue_passed_over
   pick_paused_skipped pick_label_by_app_taken pick_label_by_outsider_skipped
   pick_other_label_skipped pick_rerun_by_outsider_skipped pick_dispatch_by_hand_taken
   pick_dispatch_by_outsider_skipped pick_unset_human_skipped pick_login_case_ignored
@@ -161,6 +162,17 @@ case_pick_report_by_graphql_login_counts() {
   report 4 2 'Reweavers-Studio'
   decision=skip
 }
+# A user report is the human's: an issue anyone else filed never reaches
+# the model, whoever labelled it.
+case_pick_outsider_issue_passed_over() {
+  issue 4 1 mallory
+  issue 7 2
+  decision=take issue=7
+}
+case_pick_app_issue_passed_over() {
+  issue 4 1 "$APP"
+  decision=skip expected='#4'
+}
 case_pick_paused_skipped() {
   issue 4 1
   paused=yes decision=skip expected='STUDIO_PAUSED'
@@ -229,13 +241,13 @@ run_pick_case() {
 }
 
 # ── Post cases ─────────────────────────────────────────────────────────────
-# Each sets $findings, the harness's findings file, for issue #4.
+# Each sets $outcome, the harness's outcome file, for issue #4.
 
 RUN_URL='https://github.com/Reweavers/scratch/actions/runs/1/attempts/1'
 
-# found CATEGORY [JQ]: findings in CATEGORY, with JQ applied to change them.
+# found CATEGORY [JQ]: an outcome in CATEGORY, with JQ applied to change them.
 found() {
-  findings="$(jq -cn --arg category "$1" '{category: $category,
+  outcome="$(jq -cn --arg category "$1" '{category: $category,
     found: "The score resets when the page reloads.",
     reproduction: "Reproduced with a unit test: the store is never read back.",
     cause: "src/score.ts keeps the score in memory only.",
@@ -331,7 +343,7 @@ case_post_names_the_run() {
   found needs-human
   add=ready-for-human expected="[explore]($RUN_URL)"
 }
-case_refuse_not_json() { findings='Done!'; }
+case_refuse_not_json() { outcome='Done!'; }
 case_refuse_unknown_category() { found bug; }
 case_refuse_ready_for_agent_category() { found ready-for-agent; }
 case_refuse_empty_found() { found needs-human '.found = " "'; }
@@ -343,13 +355,13 @@ case_refuse_easy_call_without_ticket() { found easy-call '.ticket.body = "Save i
 
 run_post_case() {
   local name="$1" status=0 output got
-  printf '%s\n' "$findings" >"$work/findings.json"
+  printf '%s\n' "$outcome" >"$work/outcome.json"
   rm -f "$work/report.md"
-  output="$(bash "$post_script" --findings "$work/findings.json" --issue 4 \
+  output="$(bash "$post_script" --outcome "$work/outcome.json" --issue 4 \
     --run-url "$RUN_URL" --text "$work/report.md" 2>&1)" || status=$?
   if [[ "$name" == refuse_* ]]; then
     if ((status == 0)); then
-      echo "WRONG  $name: posted from findings it must refuse:"; indent <<<"$output"; return 1
+      echo "WRONG  $name: posted from an outcome it must refuse:"; indent <<<"$output"; return 1
     fi
     echo "ok     $name"
     return 0
@@ -387,7 +399,7 @@ for name in "${selected[@]}"; do
     run_pick_case "$name" || wrong=1
     continue
   fi
-  findings=""
+  outcome=""
   "case_$name"
   run_post_case "$name" || wrong=1
 done

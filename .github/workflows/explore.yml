@@ -10,9 +10,9 @@
 # - `pick`: model-free. It reads the open issues labelled `needs-triage`,
 #   with their comments and who last edited what, with the run's own token,
 #   and scripts/explore-pick.sh decides: the actor check, STUDIO_PAUSED,
-#   then the oldest labelled issue whose latest explore report is not newer
-#   than the human's last edit or comment. Paused or with nothing to take,
-#   the run skips and every issue keeps its label. On a take, a studio app
+#   then the oldest labelled issue the human filed whose latest explore
+#   report is not newer than the human's last edit or comment. Paused or
+#   with nothing to take, the run skips and every issue keeps its label. On a take, a studio app
 #   token narrowed to Contents read and Issues write swaps the label for
 #   `agent-working`: the claim, the implementer's too, which lasts only as
 #   long as the run.
@@ -22,15 +22,15 @@
 #   the last 90 days, for the duplicate search. Then Claude Code, through the
 #   Claude Code GitHub Action in automation mode, with a 30-minute timeout,
 #   checks the report against the code and reproduces it locally where it
-#   can, reading `AGENTS.md` and the code, and answers with its findings.
+#   can, reading `AGENTS.md` and the code, and answers with its outcome.
 #   It is read-only on code: its only GitHub token is the run's own, which
 #   can't write, the checkout keeps no credentials, and nothing from the
-#   working tree leaves the runner but the findings. The runner holds no
+#   working tree leaves the runner but the outcome. The runner holds no
 #   Cloudflare credentials; the task definition forbids sending requests to
 #   production or a preview, and quoting personal data.
 # - `post`: model-free, the only job that writes to the project. A studio
 #   app token narrowed to Contents read and Issues write.
-#   scripts/explore-post.sh turns the findings into one explore report, with
+#   scripts/explore-post.sh turns the outcome into one explore report, with
 #   its category, and the label swap: it removes `agent-working` and leaves
 #   `needs-info` (needs info from the user) or `ready-for-human` (every
 #   other category). It never applies `ready-for-agent`, edits the issue
@@ -275,9 +275,9 @@ jobs:
             echo "::error::$task's front matter must name a model and an effort."
             exit 1
           fi
-          schema="$(jq -c . .studio/tasks/explore/findings.schema.json)"
+          schema="$(jq -c . .studio/tasks/explore/outcome.schema.json)"
           if [[ "$schema" == *"'"* ]]; then
-            echo "::error::tasks/explore/findings.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            echo "::error::tasks/explore/outcome.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
             exit 1
           fi
           tools=Read,Glob,Grep,Edit,Write,Bash
@@ -306,15 +306,15 @@ jobs:
           github_token: ${{ github.token }}
           allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
 
-      - name: Findings file
+      - name: Outcome file
         env:
-          FINDINGS: ${{ steps.harness.outputs.structured_output }}
+          OUTCOME: ${{ steps.harness.outputs.structured_output }}
         run: |
           mkdir -p "$RUNNER_TEMP/explore"
-          printf '%s\n' "$FINDINGS" >"$RUNNER_TEMP/explore/findings.json"
-          category="$(jq -r 'if type == "object" then .category // empty else empty end' "$RUNNER_TEMP/explore/findings.json" 2>/dev/null || true)"
+          printf '%s\n' "$OUTCOME" >"$RUNNER_TEMP/explore/outcome.json"
+          category="$(jq -r 'if type == "object" then .category // empty else empty end' "$RUNNER_TEMP/explore/outcome.json" 2>/dev/null || true)"
           if [[ -z "$category" ]]; then
-            echo "::error::The harness step gave no findings."
+            echo "::error::The harness step gave no outcome."
             exit 1
           fi
           echo "The harness step found $category."
@@ -376,7 +376,7 @@ jobs:
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
         run: |
-          bash .studio/scripts/explore-post.sh --findings "$RUNNER_TEMP/explore/findings.json" --issue "$ISSUE" \
+          bash .studio/scripts/explore-post.sh --outcome "$RUNNER_TEMP/explore/outcome.json" --issue "$ISSUE" \
             --run-url "$RUN_URL" --text "$RUNNER_TEMP/report.md" | tee -a "$GITHUB_OUTPUT"
 
       # One comment and one label swap: nothing else this token could do
@@ -416,6 +416,8 @@ jobs:
           reason: >-
             ${{ needs.harness.result != 'success'
               && format('The harness job ended {0}, so no explore report was posted. `agent-working` is removed.', needs.harness.result)
+              || steps.text.outcome == 'failure'
+              && 'The harness step answered with an outcome the posting step refuses, so no explore report was posted; the run''s log says why. `agent-working` is removed.'
               || 'Posting the explore report failed. `agent-working` is removed; the report may have been posted without its label.' }}
           retry: Apply `needs-triage` again to start a new run.
 
