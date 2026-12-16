@@ -84,10 +84,13 @@ const appUrl = beforeAll(
   { timeout: 270_000 },
 )
 
-const getVersion = (url: string, retry = retryBriefly) =>
-  getOk(`${url}/api/version`, retry).pipe(
-    Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Version)),
-  )
+const getVersion = Effect.fn('getVersion')(function* (
+  url: string,
+  retry = retryBriefly,
+) {
+  const response = yield* getOk(`${url}/api/version`, retry)
+  return yield* HttpIncomingMessage.schemaBodyJson(Version)(response)
+})
 
 // Whether this run is on local workerd, decided as Test.make decides it: by
 // `ALCHEMY_TEST_DEV`, else `ALCHEMY_DEV`.

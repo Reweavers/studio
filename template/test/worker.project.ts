@@ -18,10 +18,10 @@ export default function workerTests({
   appUrl,
   getOk,
 }: WorkerTestContext): void {
-  const getVisits = (url: string) =>
-    getOk(`${url}/api/visits`).pipe(
-      Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Visits)),
-    )
+  const getVisits = Effect.fn('getVisits')(function* (url: string) {
+    const response = yield* getOk(`${url}/api/visits`)
+    return yield* HttpIncomingMessage.schemaBodyJson(Visits)(response)
+  })
 
   test(
     'counts each visit',
@@ -34,6 +34,18 @@ export default function workerTests({
       // A preview stage keeps its count from earlier pushes, so the count is
       // compared with the one before it rather than with 1.
       expect(second.visits).toBe(first.visits + 1)
+    }),
+  )
+
+  test(
+    'serves the app page',
+    Effect.gen(function* () {
+      const url = yield* appUrl
+
+      const response = yield* getOk(url)
+
+      // The element src/main.ts mounts the app on.
+      expect(yield* response.text).toContain('<div id="root">')
     }),
   )
 }
