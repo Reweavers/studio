@@ -80,6 +80,14 @@ _Avoid_: bot, machine user, service account
 A PR the studio app opened for a task, as opposed to one the human opened. Only agent PRs get rework.
 _Avoid_: bot PR, studio PR (a PR in the studio repo)
 
+**Rework**:
+The task that fixes an agent PR's blocking findings, or the changes the human requested on it, with at most one commit per run, a round. Rounds after a failed review are capped at 3 before a hand-over.
+_Avoid_: retry, auto-fix, fix-up; attempt or iteration (for a round)
+
+**Hand-over**:
+The studio stopping work on an agent PR and leaving it to the human, labelled `ready-for-human` with a comment saying why: at rework's cap, or when a round pushes nothing.
+_Avoid_: escalation, handoff, bail-out
+
 **Loose end**:
 Something that waits on the human with nothing to remind them: a draft or PR awaiting the human, a question on an issue, a claim or failure a run left behind, a scheduled run that failed or was switched off, a file the ratchet task skips, a project that has fallen behind the project template, a security alert nobody has acted on, or a renewal coming due.
 _Avoid_: orphan, orphan PR
