@@ -258,14 +258,14 @@ Detail: *Should a ratchet task work exception lists down?*.
 
 Reads a **user report**, digs, and hands the result to the human.
 
-1. **Trigger.** The human applies `needs-triage` to an issue, which the "User report" issue form does at creation. Never on an issue merely opening. Respects `STUDIO_PAUSED`.
+1. **Trigger.** The human applies `needs-triage` to an issue, which the "User report" issue form does at creation, or the studio app applies it again to start the next run. The human can also dispatch `task: explore` by hand. Never on an issue merely opening. Respects `STUDIO_PAUSED`.
 2. **What it does.**
    - **Queue and claim.** One explore concurrency group per project, with no cancelling. A run takes the oldest issue labelled `needs-triage` and swaps the label for `agent-working`, the same claim label the implementer uses.
    - **Harness step.** A 30-minute timeout, read-only on code. It checks the report against the code, reproduces locally on the runner where it can (never against production or a preview), and searches open and recently closed issues for duplicates.
    - **Posting step.** Model-free. It posts one **explore report** as the studio app, with a category (easy call, needs a human, needs info from the user, not a bug, likely duplicate) and, for an easy call, a proposed ticket. It removes `agent-working` and leaves `needs-info` or `ready-for-human`. It never applies `ready-for-agent`, edits the issue body, pushes or closes an issue.
    - **Failure.** A studio app comment, `agent-working` removed. The human re-applies `needs-triage`.
    - **Services.** Reads the git host. Reads and writes the ticket tracker.
-3. **What it triggers next.** Its own next run while issues labelled `needs-triage` remain. Nothing else.
+3. **What it triggers next.** Its own next run while issues labelled `needs-triage` remain. Nothing else. Its token can't dispatch a run, which needs Contents or Actions write, so the studio app takes `needs-triage` off the oldest labelled issue and applies it again, and `issues.yml` hears that `labeled` event. A run that skipped or failed starts none.
 4. **Where the human re-enters.** Every outcome: relaying `needs-info` questions to the user, adding the answer and re-applying `needs-triage`; or reading the report and labelling `ready-for-agent`, closing the issue or taking it on.
 5. **What stops duplicate work.** One run per project at a time, the label swap as a claim, and skipping an issue whose latest explore report is newer than the human's last edit or comment.
 

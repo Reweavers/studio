@@ -1,0 +1,48 @@
+# The "User report" issue form: how the human files what a user saw. Filing
+# it applies `needs-triage`, which starts explore. The project owns this
+# file and may reword it, but keep the label and the warning: issues are
+# public.
+name: User report
+description: File what a user saw, on their behalf, for explore to look into.
+title: 'User report: '
+labels: [needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Leave out the user's name, email address, phone number and any other private data: write "the user". Explore never quotes personal data it finds, but it can't take it out of the issue.
+  - type: textarea
+    id: saw
+    attributes:
+      label: What the user saw
+      description: In the user's words where you can, without their name.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What they expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What they were doing
+      description: The steps before it happened, as far as the user remembers.
+  - type: input
+    id: when
+    attributes:
+      label: When
+      description: The date and rough time, as near as the user knows.
+  - type: input
+    id: where
+    attributes:
+      label: Device and browser
+      description: For example, an iPhone with Safari.
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Personal data
+      options:
+        - label: I left out the user's name, email address and other private data.
+          required: true

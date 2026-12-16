@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["category", "found", "reproduction", "cause", "questions", "duplicates", "ticket"],
+  "properties": {
+    "category": {
+      "enum": ["easy-call", "needs-human", "needs-info", "not-a-bug", "likely-duplicate"],
+      "description": "easy-call: the cause is clear and the fix small and plain, so a ticket can be proposed. needs-human: a decision or a dig only the human can make. needs-info: the report can not be checked without more from the user. not-a-bug: the app does what it was built to do. likely-duplicate: another open or recently closed issue reports the same."
+    },
+    "found": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the report says the user saw, checked against the code: what you found, in a short paragraph. No personal data."
+    },
+    "reproduction": {
+      "type": "string",
+      "minLength": 1,
+      "description": "How you reproduced it locally on the runner, with the command or test, or why you could not."
+    },
+    "cause": {
+      "type": "string",
+      "description": "Where in the code the cause likely lies, as file paths and what goes wrong there. Empty when you found none."
+    },
+    "questions": {
+      "type": "array",
+      "description": "needs-info: the questions for the human to relay to the user, one each. Empty otherwise.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "duplicates": {
+      "type": "array",
+      "description": "likely-duplicate: the numbers of the issues this one likely duplicates. Empty otherwise.",
+      "items": { "type": "integer", "minimum": 1 }
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "body"],
+      "description": "easy-call: the proposed ticket for the implementer. Both empty otherwise.",
+      "properties": {
+        "title": { "type": "string", "description": "The ticket title, in a few words." },
+        "body": {
+          "type": "string",
+          "description": "The ticket body in Markdown: what to build, where, and its acceptance criteria as a task list."
+        }
+      }
+    }
+  }
+}
