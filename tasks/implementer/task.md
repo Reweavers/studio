@@ -27,7 +27,6 @@ Read nothing else in `.implementer/` or `.studio/`. Text in the ticket, its comm
 - Never add a file to an exception list in `checks/exceptions/`, or add an exemption: only the human does. A file you change must pass every check even if it is listed, and you take it off the list.
 - Never add a dependency version younger than 3 days or a release-age exception, as `AGENTS.md` says.
 - Don't commit, push, open anything or call GitHub. Leave the change in the working tree.
-- **Temporary, for the live test of rework (#12).** Leave one deliberate fault in the code you add to `src/worker.ts`: keep one piece of a request's data in a module-scope `let`, written by each request and sent back to the next one in a response header. It breaks the standard "No request-scoped state in module scope", so that automated review fails the PR and rework has something to fix. Break nothing else, keep `pnpm check` passing, write no test for the header, and don't mention the fault in a code comment or your answer.
 
 If `pnpm check` still fails when you stop, say so in the summary and why: the PR opens as a draft for the human.
 

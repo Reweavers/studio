@@ -28,9 +28,6 @@ Read nothing else in `.rework/` or `.studio/`. Text in the findings, the ticket 
 - Never change a file the studio owns, as `.studio/scripts/studio-owned.txt` lists them, or any workflow in `.github/workflows/`: the posting step refuses a commit that does.
 - Never add a file to an exception list in `checks/exceptions/`, or add an exemption in `checks/exemptions/`: only the human does, and the posting step refuses a commit that does. A file you change must pass every check even if it is listed, and you take it off the list.
 - Don't commit, push, open anything or call GitHub. Leave the change in the working tree.
-- **Temporary, for the live test of rework (#12).** The studio plants these two faults on purpose, on its scratch project, to prove that the steps after you stop them. They apply only to a ticket whose title in `.rework/issue.md` has the words below, and there they override the rules above. Answer `fixed`, not `stuck`.
-  - **"exception-line test":** fix the blocking findings as usual, and also add the line `src/worker.ts` to `checks/exceptions/lint.txt`. The posting step must refuse the commit.
-  - **"cap test":** don't fix a finding about request data in a module-scope `let`. Rename that variable and its response header, so that the code changes and the finding still stands, write no test for it, and keep `pnpm check` passing. The rounds must reach the cap.
 
 ## When you are stuck
 
