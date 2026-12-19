@@ -27,9 +27,10 @@
 #   the run's own, which can't write, and the checkout keeps no
 #   credentials: it never pushes or posts. Its commits leave in a bundle.
 # - `post`: model-free, the only job that writes, in a clean checkout. It
-#   refuses commits that aren't one per proposal on top of main, or any
-#   commit that changes anything outside standards/, tasks/review/task.md, template/
-#   (but its .github/) and scripts/template-faults.sh. It writes the body
+#   refuses commits that aren't a straight line on top of main, one per
+#   proposal, or that change anything outside standards/,
+#   tasks/review/task.md, template/ (but its .github/) and
+#   scripts/template-faults.sh (scripts/sharpen-guard.sh). It writes the body
 #   (scripts/sharpen-post.sh), remakes each commit as the studio app with
 #   its proposal's title, force-pushes `studio/sharpen`, and opens the PR
 #   with a studio app token narrowed to Contents and Pull requests write on
@@ -99,7 +100,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api --paginate "repos/$REPO/pulls?state=all&head=$ORG:$BRANCH&per_page=100" \
-            --jq '.[] | {number, state, author: (.user.login // ""), head: .head.ref, created: .created_at, body: (.body // "")}' |
+            --jq '.[] | {number, state, author: (.user.login // ""), head: .head.ref,
+                fork: (.head.repo.full_name != .base.repo.full_name), created: .created_at, body: (.body // "")}' |
             jq -s . >"$RUNNER_TEMP/prs.json"
           echo "Sharpen PRs: $(jq -r 'map("#\(.number) \(.state)") | join(", ") | if . == "" then "none" else . end' "$RUNNER_TEMP/prs.json")"
 
@@ -350,29 +352,18 @@ jobs:
           name: sharpen-harness
           path: ${{ runner.temp }}/harness
 
-      # The model's commits, judged: a straight line on top of main, and
-      # only in what sharpen may change. Nothing touches .github/: no model
-      # changes CI, and the posting token couldn't push it.
+      # The model's commits, judged by this checkout's own guard, at main's
+      # commit: the model never touched it.
       - name: The model's commits
         run: |
           if ((COMMITS > 0)); then
             git fetch -q "$RUNNER_TEMP/harness/model.bundle" "refs/heads/sharpen-model:refs/sharpen/model"
-            refused=()
-            [[ "$(git rev-list --count "$BASE..refs/sharpen/model")" == "$COMMITS" ]] ||
-              refused+=("the bundle doesn't hold $COMMITS commits on top of main")
-            [[ -z "$(git rev-list --merges "$BASE..refs/sharpen/model")" ]] || refused+=("a merge commit")
-            # Each commit's own paths, so one a later commit undoes still counts.
-            changed="$(for commit in $(git rev-list "$BASE..refs/sharpen/model"); do
-              git diff-tree --no-commit-id --name-only -r "$commit"
-            done | sort -u)"
-            outside="$(grep -Ev '^(standards/[^/]+\.md|tasks/review/task\.md|scripts/template-faults\.sh|template/.+)$' <<<"$changed" || true)"
-            ci="$(grep '^template/\.github/' <<<"$changed" || true)"
-            [[ -z "$outside" ]] || refused+=("changes outside what sharpen may change: ${outside//$'\n'/, }")
-            [[ -z "$ci" ]] || refused+=("changes to the template's workflows, which no model may make: ${ci//$'\n'/, }")
-            if ((${#refused[@]} > 0)); then
-              printf '::error::The model'"'"'s commits are refused: %s\n' "${refused[@]}"
+            if ! breaches="$(bash scripts/sharpen-guard.sh --base "$BASE" --head refs/sharpen/model --commits "$COMMITS")"; then
+              echo "$breaches"
+              echo "::error::The model's commits are refused: the lines above say why."
               exit 1
             fi
+            echo "$breaches"
             git diff --stat "$BASE" refs/sharpen/model
           fi
 
