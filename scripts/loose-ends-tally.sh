@@ -43,7 +43,8 @@
 #   { "org": "…", "studio": "studio",
 #     "repos": [ { "name": "…", "project": true | false,
 #       "open": [ { "type": "issue" | "pr", "url", "title", "created",
-#                   "draft": bool, "author": "login", "labels": ["…"],
+#                   "draft": bool, "author": "login", "head": "branch" | null,
+#                   "labels": ["…"],
 #                   "last_comment": { "author", "body" } | null } ],
 #       "workflows": [ { "name", "url", "state" } ],
 #       "scheduled_failures": [ { "url", "title", "created" } ],
@@ -105,7 +106,7 @@ jq --arg app "$app" --arg human "$human" --arg expires "$expires" --arg now "$no
     {id: "stale_claims",     name: "Stale claims",                        rows: "projects", built: true},
     {id: "failures",         name: "Failures with no follow-up",          rows: "all",      built: true},
     {id: "failed_scheduled", name: "Failed runs with nowhere to comment", rows: "studio",   built: true},
-    {id: "sharpen_held",     name: "Sharpen held",                        rows: "studio",   built: false},
+    {id: "sharpen_held",     name: "Sharpen held",                        rows: "studio",   built: true},
     {id: "ratchet_skips",    name: "Ratchet skips",                       rows: "projects", built: false},
     {id: "schedules_off",    name: "Schedules switched off",              rows: "studio",   built: true},
     {id: "upgrade_held",     name: "Upgrade held",                        rows: "studio",   built: false},
@@ -175,6 +176,10 @@ jq --arg app "$app" --arg human "$human" --arg expires "$expires" --arg now "$no
          elif $k.id == "failed_scheduled" then
            {search: "\(repo_url($r))/actions?query=\("event:schedule is:failure" | @uri)",
             items: need($r; "scheduled_failures") | map(select((.created | age) < 7))}
+         elif $k.id == "sharpen_held" then
+           {search: "\(repo_url($r))/pulls?q=\("is:pr is:open head:studio/sharpen" | @uri)",
+            items: need($r; "open") | map(select(.type == "pr" and (.author | by_app) and .head == "studio/sharpen"
+              and $t - (.created | secs) > 7 * day))}
          elif $k.id == "schedules_off" then
            {search: "\(repo_url($r))/actions",
             items: need($r; "workflows") | map(select(.state == "disabled_inactivity") | {url, title: .name})}
@@ -196,6 +201,7 @@ jq --arg app "$app" --arg human "$human" --arg expires "$expires" --arg now "$no
         | .note = (
             if .count == 0 then null
             elif $k.id == "awaiting_review" then "oldest \(plural([.items[].created | age] | max; "day"))"
+            elif $k.id == "sharpen_held" then "open \(plural([.items[].created | age] | max; "day"))"
             elif $k.id == "behind" then
               (.items[0].created | if . == null then "stamp names no commit on main" else "\(plural(age; "day")) behind" end)
             elif $k.id == "renewals" and $dated then
