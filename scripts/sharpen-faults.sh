@@ -19,6 +19,9 @@
 #   messages $expected_messages. A case `refuse_*` must exit non-zero, for
 #   an outcome the step won't post from, with $expected, the reason, in its
 #   output: a crash isn't a refusal.
+# - The posting step's guard, scripts/sharpen-guard.sh: a case `guard_*`
+#   makes the model's commits on a studio repo: `guard_allow_*` the guard
+#   must pass, `guard_refuse_*` it must refuse with $expected in its output.
 #
 # Usage: scripts/sharpen-faults.sh [case ...]   (default: every case)
 
@@ -28,6 +31,7 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 gate_script="$studio_root/scripts/sharpen-gate.sh"
 inputs_script="$studio_root/scripts/sharpen-inputs.sh"
 post_script="$studio_root/scripts/sharpen-post.sh"
+guard_script="$studio_root/scripts/sharpen-guard.sh"
 work="$(mktemp -d "${TMPDIR:-/tmp}/sharpen-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
@@ -53,6 +57,9 @@ cases=(
   refuse_not_json refuse_unknown_kind refuse_empty_title refuse_proposal_from_no_input refuse_unknown_input
   refuse_input_left_out refuse_input_proposed_and_declined refuse_declined_without_why
   refuse_baseline_check_without_dry_run refuse_dry_run_for_unknown_project refuse_commits_not_one_per_proposal refuse_bad_since
+  guard_allow_every_place guard_refuse_outside_path guard_refuse_template_ci guard_refuse_undone_later
+  guard_refuse_nested_standard guard_refuse_moved_from_outside guard_refuse_merge guard_refuse_orphan
+  guard_refuse_orphan_in_allowed_paths guard_refuse_not_on_main guard_refuse_count
 )
 
 HUMAN='yarrow'
@@ -519,6 +526,97 @@ run_post_case() {
   echo "ok     $name"
 }
 
+# ── Guard cases ────────────────────────────────────────────────────────────
+# Each starts from a studio repo at main and adds the model's commits with
+# these helpers; the harness counted $commits of them.
+
+studio="$work/studio"
+
+in_studio() { git -C "$studio" -c user.name=t -c user.email=t@t "$@"; }
+# change PATH [CONTENT]: one commit writing PATH.
+change() {
+  mkdir -p "$studio/$(dirname "$1")"
+  printf '%s\n' "${2:-changed}" >"$studio/$1"
+  in_studio add -A
+  in_studio commit -q -m "Change $1"
+}
+
+case_guard_allow_every_place() {
+  change standards/decode-json.md
+  change tasks/review/task.md
+  change template/scripts/check.sh
+  change scripts/template-faults.sh
+  commits=4
+}
+case_guard_refuse_outside_path() { change AGENTS.md; expected='AGENTS.md: outside'; }
+case_guard_refuse_template_ci() {
+  change template/.github/workflows/pr.yml
+  expected="template/.github/workflows/pr.yml: the template's CI"
+}
+# The human may drop the commit that undoes it.
+case_guard_refuse_undone_later() {
+  change AGENTS.md
+  change AGENTS.md main
+  commits=2 expected='AGENTS.md: outside'
+}
+case_guard_refuse_nested_standard() { change standards/deep/rule.md; expected='standards/deep/rule.md: outside'; }
+# A rename also deletes: the path it leaves counts.
+case_guard_refuse_moved_from_outside() {
+  mkdir -p "$studio/standards"
+  in_studio mv AGENTS.md standards/agents.md
+  in_studio commit -q -m move
+  expected='AGENTS.md: outside'
+}
+case_guard_refuse_merge() {
+  in_studio checkout -q -b side
+  change standards/side.md
+  in_studio checkout -q -
+  change standards/decode-json.md
+  in_studio merge -q --no-ff -m merge side
+  commits=3 expected='has 2 parents'
+}
+# An orphan holds a whole tree, and the post job would remake it on main.
+case_guard_refuse_orphan() {
+  in_studio checkout -q --orphan model
+  change AGENTS.md rewritten
+  expected='AGENTS.md: outside'
+}
+case_guard_refuse_orphan_in_allowed_paths() {
+  in_studio checkout -q --orphan model
+  in_studio rm -rqf .
+  change standards/decode-json.md
+  expected="aren't on top of main"
+}
+# One parent each, but from a commit before main.
+case_guard_refuse_not_on_main() {
+  in_studio checkout -q -b model main~1
+  change standards/decode-json.md
+  expected="aren't on top of main"
+}
+case_guard_refuse_count() { change standards/decode-json.md; commits=2 expected='1 commits on top of main, not 2'; }
+
+run_guard_case() {
+  local name="$1" status=0 output
+  rm -rf "$studio"
+  mkdir -p "$studio"
+  git -C "$studio" init -q -b main
+  change README.md first
+  change AGENTS.md main
+  git -C "$studio" branch base
+  "case_$name"
+  output="$(cd "$studio" && bash "$guard_script" --base base --head HEAD --commits "$commits" 2>&1)" || status=$?
+  if [[ "$name" == guard_refuse_* ]]; then
+    if ((status != 1)); then
+      echo "WRONG  $name: exit $status, not 1, on commits it must refuse:"; indent <<<"$output"; return 1
+    elif [[ -z "$expected" || "$output" != *"$expected"* ]]; then
+      echo "WRONG  $name: refused, but without '$expected':"; indent <<<"$output"; return 1
+    fi
+  elif ((status != 0)); then
+    echo "WRONG  $name: exit $status:"; indent <<<"$output"; return 1
+  fi
+  echo "ok     $name"
+}
+
 # ── Run ────────────────────────────────────────────────────────────────────
 
 selected=("$@")
@@ -550,6 +648,9 @@ for name in "${selected[@]}"; do
         "declined": [{"inputs": ["I2"], "why": "The reply agrees with the finding."}]}'
       "case_$name"
       run_post_case "$name" || wrong=1 ;;
+    guard_*)
+      commits=1
+      run_guard_case "$name" || wrong=1 ;;
     *) echo "WRONG  $name: no such case"; wrong=1 ;;
   esac
 done
