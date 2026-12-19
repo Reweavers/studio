@@ -382,6 +382,7 @@ jobs:
       # One comment and one label swap: nothing else this token could do
       # touches the issue's body, state or the code.
       - name: Post the report
+        id: post
         if: ${{ steps.text.outputs.add != '' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
@@ -390,6 +391,7 @@ jobs:
           CATEGORY: ${{ steps.text.outputs.category }}
         run: |
           url="$(gh issue comment "$ISSUE" -R "$REPO" --body-file "$RUNNER_TEMP/report.md")"
+          echo "commented=true" >>"$GITHUB_OUTPUT"
           gh issue edit "$ISSUE" -R "$REPO" --remove-label "$REMOVE" --add-label "$ADD"
           echo "#$ISSUE: $CATEGORY, labelled $ADD. $url" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -399,7 +401,9 @@ jobs:
         run: echo "posted=true" >>"$GITHUB_OUTPUT"
 
       # The claim released, then the failure comment, so the comment is the
-      # issue's latest word.
+      # issue's latest word. With the report posted and only the label swap
+      # failed, the pick would pass the issue over, so the comment names the
+      # label to apply instead of `needs-triage`.
       - name: Release the claim
         if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
         env:
@@ -418,8 +422,13 @@ jobs:
               && format('The harness job ended {0}, so no explore report was posted. `agent-working` is removed.', needs.harness.result)
               || steps.text.outcome == 'failure'
               && 'The harness step answered with an outcome the posting step refuses, so no explore report was posted; the run''s log says why. `agent-working` is removed.'
-              || 'Posting the explore report failed. `agent-working` is removed; the report may have been posted without its label.' }}
-          retry: Apply `needs-triage` again to start a new run.
+              || steps.post.outputs.commented == 'true'
+              && 'The explore report is posted, but swapping the label failed. `agent-working` is removed.'
+              || 'Posting the explore report failed. `agent-working` is removed.' }}
+          retry: >-
+            ${{ steps.post.outputs.commented == 'true'
+              && format('Apply `{0}` by hand, the label the report gets. `needs-triage` starts no new run until you add a comment or edit the issue.', steps.text.outputs.add)
+              || 'Apply `needs-triage` again to start a new run.' }}
 
       # The failure comment ran: the run is red.
       - if: ${{ always() && steps.posted.outputs.posted != 'true' }}
