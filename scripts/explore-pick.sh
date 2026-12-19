@@ -4,12 +4,13 @@
 # model-free, before it claims anything or any model starts.
 #
 # Usage:
-#   scripts/explore-pick.sh --event issues|workflow_dispatch --label NAME \
+#   scripts/explore-pick.sh --event issues|repository_dispatch|workflow_dispatch --label NAME \
 #     --actor LOGIN --rerun-by LOGIN --human LOGIN --app LOGIN \
 #     --paused VALUE --issues FILE
 #
 # --event is the run's event: issues for `needs-triage` applied, as --label
-# names, workflow_dispatch for a run by hand. --actor is the event's actor,
+# names, repository_dispatch for the run a finished one sends,
+# workflow_dispatch for one by hand. --actor is the event's actor,
 # --rerun-by whoever started this attempt. --paused is the organisation
 # variable STUDIO_PAUSED, empty when unset.
 #
@@ -22,14 +23,11 @@
 # does (`slug`). Times are ISO 8601 in UTC, as GitHub gives them.
 #
 # Rules, in order:
-#   1. The actor check. `needs-triage` counts from the human, who applies it
-#      or files the issue through the "User report" form that applies it, or
-#      from the studio app: a finished run applies it again to the oldest
-#      labelled issue to start the next run, because explore's token has
-#      neither the Contents write a repository dispatch needs nor the
-#      Actions write a workflow dispatch does. Any other label: skip. A run
-#      by hand counts from either, and a re-run only by them. Otherwise
-#      skip. With --human or --app empty, nobody is that one. Logins compare
+#   1. The actor check. `needs-triage` counts only from the human, who
+#      applies it or files the issue through the "User report" form that
+#      applies it. Any other label: skip. Any other event counts from the
+#      human or the studio app, and a re-run only by them. Otherwise skip.
+#      With --human or --app empty, nobody is that one. Logins compare
 #      without case, as GitHub's do.
 #   2. STUDIO_PAUSED set: skip.
 #   3. The oldest labelled issue, by when it was opened, that the human
@@ -84,8 +82,11 @@ studio() { is "$1" "$human" || is "$1" "$app"; }
 
 # The actor check.
 case "$event" in
-  issues) [[ "$label" == needs-triage ]] || skip "Explore starts on needs-triage, not on ${label:-no label}." ;;
-  workflow_dispatch) ;;
+  issues)
+    [[ "$label" == needs-triage ]] || skip "Explore starts on needs-triage, not on ${label:-no label}."
+    is "$actor" "$human" || skip "needs-triage applied by ${actor:-nobody}, not the human."
+    ;;
+  repository_dispatch | workflow_dispatch) ;;
   *) skip "Explore doesn't start on a ${event:-missing} event." ;;
 esac
 if ! studio "$actor" || ! studio "$rerun_by"; then

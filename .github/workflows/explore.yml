@@ -1,9 +1,9 @@
 # Explore, reusable. Every project's `issues.yml` calls it at `@main`: when
-# `needs-triage` is applied to an issue, by the human, by the "User report"
-# issue form at creation, or by the studio app starting the next run; and on
-# the human's dispatch by hand with `task: explore`. Never on an issue merely
-# opening. It respects STUDIO_PAUSED: the pick checks it before anything is
-# claimed, and a paused run skips cleanly.
+# `needs-triage` is applied to an issue, by the human or by the "User report"
+# issue form at creation; on the `explore` repository dispatch a finished run
+# sends; and on the human's dispatch by hand with `task: explore`. Never on
+# an issue merely opening. It respects STUDIO_PAUSED: the pick checks it
+# before anything is claimed, and a paused run skips cleanly.
 #
 # Four jobs, so the model never holds a token that can post:
 #
@@ -39,13 +39,13 @@
 #   removes `agent-working` and posts the studio's failure comment on the
 #   issue. Nothing retries: the human re-applies `needs-triage`.
 # - `next`: after a run that posted its report, while any issue is labelled
-#   `needs-triage`, it starts the next run by taking `needs-triage` off the
-#   oldest such issue and applying it again, as the studio app, so that
-#   `issues.yml` hears a `labeled` event. Its token has Issues write only: a
-#   repository dispatch would need Contents write, a workflow dispatch
-#   Actions write. A run that skipped or failed starts none, so the queue
-#   can't loop, and a failure that would fail every report (the
-#   subscription's limit, say) stops at one.
+#   `needs-triage`, it starts the next run: the repository dispatch
+#   `explore`, which `issues.yml` hears, with a studio app token of its own
+#   narrowed to Contents write, which that endpoint needs. It is the only
+#   token in explore that can write code, in a job with no model, no
+#   checkout and no text from the model or an issue. A run that skipped or
+#   failed starts none, so the queue can't loop, and a failure that would
+#   fail every report (the subscription's limit, say) stops at one.
 #
 # Duplicate work: the caller's one explore concurrency group per project,
 # never cancelled; GitHub keeps one waiting run, the newest, and each run
@@ -439,37 +439,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          oldest="$(gh api -X GET "repos/$REPO/issues" -f labels=needs-triage -f state=open \
-            -f sort=created -f direction=asc -f per_page=100 \
-            --jq '[.[] | select(.pull_request == null) | .number] | first // empty')"
-          echo "The oldest issue labelled needs-triage: ${oldest:-none}"
-          echo "oldest=$oldest" >>"$GITHUB_OUTPUT"
+          left="$(gh api --paginate -X GET "repos/$REPO/issues" -f labels=needs-triage -f state=open -f per_page=100 \
+            --jq '.[] | select(.pull_request == null) | .number' | wc -l | tr -d ' ')"
+          echo "Issues labelled needs-triage: $left"
+          echo "left=$left" >>"$GITHUB_OUTPUT"
 
       - name: Studio app token
         id: token
-        if: ${{ steps.left.outputs.oldest != '' }}
+        if: ${{ steps.left.outputs.left != '0' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
           private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
           repositories: ${{ github.event.repository.name }}
-          permission-contents: read
-          permission-issues: write
+          permission-contents: write
 
-      # The studio app's `labeled` event starts the next run, which waits in
-      # the explore concurrency group until this one ends and takes the
-      # oldest issue with something new to explore, whichever this was.
-      # Applying a label an issue already carries fires no event, so it comes
-      # off first.
-      - name: Start the next run
-        if: ${{ steps.left.outputs.oldest != '' }}
+      # It waits in the explore concurrency group until this run ends.
+      # A repository dispatch runs the default branch's issues.yml.
+      - name: Dispatch the next run
+        if: ${{ steps.left.outputs.left != '0' }}
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          OLDEST: ${{ steps.left.outputs.oldest }}
-        run: |
-          gh api -X DELETE "repos/$REPO/issues/$OLDEST/labels/needs-triage" --silent
-          if ! gh api -X POST "repos/$REPO/issues/$OLDEST/labels" -f 'labels[]=needs-triage' --silent; then
-            echo "::error::#$OLDEST lost needs-triage and didn't get it back: apply it again by hand."
-            exit 1
-          fi
-          echo "Applied needs-triage to #$OLDEST again: the next run starts."
+        run: gh api -X POST "repos/$REPO/dispatches" -f event_type=explore
