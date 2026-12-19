@@ -9,7 +9,7 @@
 #
 # --prs is the studio repo's PRs from `studio/sharpen`, every state, as a
 # JSON list of { "number", "state": "open" | "closed", "author", "head",
-# "created", "body" }.
+# "fork": whether the branch is in another repo, "created", "body" }.
 #
 # A run goes ahead only on the clock, or on a dispatch by the human or the
 # studio app, with STUDIO_PAUSED unset and no sharpen PR open: a run skips
@@ -69,8 +69,10 @@ esac
 
 [[ -z "$paused" ]] || skip "STUDIO_PAUSED is set: the human has taken the subscription's limits back."
 
-# Any open PR from the branch holds the run: the next one would replace it.
-open="$(jq -r '[.[] | select(.head == "studio/sharpen" and .state == "open") | "#\(.number)"] | join(", ")' "$prs")"
+# Any open PR from the studio repo's own branch holds the run, whoever opened
+# it: the next one would force-push over it. A fork's branch of that name is
+# another branch, so nobody outside can hold sharpen.
+open="$(jq -r '[.[] | select(.head == "studio/sharpen" and .state == "open" and .fork != true) | "#\(.number)"] | join(", ")' "$prs")"
 [[ -z "$open" ]] || skip "The sharpen PR $open is still open: this run skips until the human merges or closes it."
 
 # "Covered until": the time in the newest sharpen PR the studio app opened,

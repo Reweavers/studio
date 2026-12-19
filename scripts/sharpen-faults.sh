@@ -17,8 +17,8 @@
 #   the harness's outcome file, the inputs and the model's commits; the PR
 #   body must contain $expected and not $unexpected, and the commit
 #   messages $expected_messages. A case `refuse_*` must exit non-zero, for
-#   an outcome the step won't post from, with $expected in its output if
-#   set.
+#   an outcome the step won't post from, with $expected, the reason, in its
+#   output: a crash isn't a refusal.
 #
 # Usage: scripts/sharpen-faults.sh [case ...]   (default: every case)
 
@@ -33,6 +33,7 @@ trap 'rm -rf "$work"' EXIT
 
 cases=(
   gate_first_run_covers_everything gate_open_pr_skips
+  gate_open_pr_by_human_skips gate_open_pr_from_fork_runs
   gate_covered_until_from_last_pr gate_closed_unmerged_still_covers gate_marker_not_by_app_ignored
   gate_pr_without_marker_passed_over gate_bad_marker_time_passed_over gate_app_login_forms
   gate_paused_skips gate_paused_before_anything gate_schedule_runs gate_dispatch_by_app_runs
@@ -71,7 +72,7 @@ pr() {
   local body="Proposals."
   [[ $# -lt 5 ]] || body="<!-- studio:sharpen-covered-until $5 -->"$'\n'"$body"
   prs="$(jq -c --argjson n "$1" --arg state "$2" --arg author "$3" --arg created "$4" --arg body "$body" \
-    '. + [{number: $n, state: $state, author: $author, head: "studio/sharpen", created: $created, body: $body}]' <<<"$prs")"
+    '. + [{number: $n, state: $state, author: $author, head: "studio/sharpen", fork: false, created: $created, body: $body}]' <<<"$prs")"
 }
 
 case_gate_first_run_covers_everything() { decision=run since=''; }
@@ -81,6 +82,19 @@ case_gate_open_pr_skips() {
   pr 3 closed "$APP" "$T1" "$T1"
   pr 9 open "$APP" "$T2" "$T2"
   decision=skip expected='#9 is still open'
+}
+
+# A run would force-push over the human's own PR from the branch too.
+case_gate_open_pr_by_human_skips() {
+  pr 9 open "$HUMAN" "$T2"
+  decision=skip expected='#9 is still open'
+}
+# A fork's branch of the same name is nobody's sharpen PR.
+case_gate_open_pr_from_fork_runs() {
+  pr 3 closed "$APP" "$T1" "$T1"
+  pr 9 open mallory "$T2" "$T2"
+  prs="$(jq -c 'map(if .number == 9 then .fork = true else . end)' <<<"$prs")"
+  decision=run since="$T1"
 }
 
 # "Covered until" moves only when a sharpen PR opens: it is the time the
@@ -447,9 +461,9 @@ case_post_issue_link_defused() {
   expected_messages='New standard: Decode JSON, as in #​7'
 }
 
-case_refuse_not_json() { outcome_json='Done!'; }
+case_refuse_not_json() { outcome_json='Done!'; expected='the outcome is not JSON'; }
 case_refuse_unknown_kind() { outcome '.proposals[0].kind = "new-lint-rule"'; expected='kind must be one of'; }
-case_refuse_empty_title() { outcome '.proposals[0].title = " "'; }
+case_refuse_empty_title() { outcome '.proposals[0].title = " "'; expected='title and why must be text'; }
 case_refuse_proposal_from_no_input() {
   outcome '.proposals[0].inputs = [] | .declined[0].inputs = ["I1", "I2"]'
   expected='it must come from an input'
@@ -461,7 +475,7 @@ case_refuse_input_proposed_and_declined() {
   outcome '.declined[0].inputs += ["I1"]'
   expected='I1 is both proposed from and declined'
 }
-case_refuse_declined_without_why() { outcome '.declined[0].why = ""'; }
+case_refuse_declined_without_why() { outcome '.declined[0].why = ""'; expected='it must name its inputs and say why'; }
 case_refuse_baseline_check_without_dry_run() {
   outcome '.proposals[0].kind = "baseline-check" | .proposals[0].dry_runs = [{project: "scratch", result: "Passes."}]'
   expected='one adoption dry run for each project: scratch, dice'
@@ -469,6 +483,7 @@ case_refuse_baseline_check_without_dry_run() {
 case_refuse_dry_run_for_unknown_project() {
   outcome '.proposals[0].kind = "baseline-check" | .proposals[0].dry_runs = [
     {project: "scratch", result: "Passes."}, {project: "dice", result: "Passes."}, {project: "other", result: "Passes."}]'
+  expected='one adoption dry run for each project: scratch, dice'
 }
 case_refuse_commits_not_one_per_proposal() { commits=2; expected='one commit per proposal'; }
 
@@ -483,7 +498,7 @@ run_post_case() {
   if [[ "$name" == refuse_* ]]; then
     if ((status == 0)); then
       echo "WRONG  $name: posted from an outcome it must refuse:"; indent <<<"$output"; return 1
-    elif [[ -n "$expected" && "$output" != *"$expected"* ]]; then
+    elif [[ -z "$expected" || "$output" != *"$expected"* ]]; then
       echo "WRONG  $name: refused, but without '$expected':"; indent <<<"$output"; return 1
     fi
     echo "ok     $name"
