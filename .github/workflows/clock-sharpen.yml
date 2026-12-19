@@ -1,0 +1,35 @@
+# Sharpen's clock: one of the studio's four, each in its own small file
+# holding only its triggers, so GitHub disabling one for inactivity stops
+# only that clock, and `scripts/wake.sh` restarts them. The task itself is
+# the reusable sharpen.yml.
+#
+# No `schedule` line yet: wiring step 10 dispatches it by hand on `scratch`,
+# and the weekly line is added by a studio PR the day the scratch project is
+# deleted, so nothing from the scratch project reaches the standards. It
+# runs by hand, from main.
+#
+# One concurrency group, with no cancelling: a run in progress may be about
+# to open the sharpen PR, and the next run skips while that PR is open.
+
+name: sharpen clock
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.repository }}-sharpen
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sharpen:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/sharpen.yml
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      STUDIO_APP_PRIVATE_KEY: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
