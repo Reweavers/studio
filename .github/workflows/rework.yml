@@ -493,7 +493,9 @@ jobs:
           else
             echo "::warning::The rework commit breaks what no model may do:"
             echo "$out"
-            echo "refused=The rework commit makes $(wc -l <<<"$out" | tr -d ' ') changes no model may: exception-list lines, exemptions, workflows or studio-owned files. The run's log names them." >>"$GITHUB_OUTPUT"
+            count="$(wc -l <<<"$out" | tr -d ' ')"
+            if ((count == 1)); then changes="1 change"; else changes="$count changes"; fi
+            echo "refused=The rework commit makes $changes no model may: exception-list lines, exemptions, workflows or studio-owned files. The run's log names them." >>"$GITHUB_OUTPUT"
             echo "verdict=refused" >>"$GITHUB_OUTPUT"
           fi
 
