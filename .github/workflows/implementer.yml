@@ -236,6 +236,7 @@ jobs:
           sparse-checkout: |
             tasks/implementer
             standards
+            scripts/studio-owned.txt
           sparse-checkout-cone-mode: false
 
       # Model-free. The issue, and only the human's and the studio app's
