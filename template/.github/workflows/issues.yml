@@ -12,11 +12,11 @@
 # agent PR closing: that run only sends the repository dispatch, so no model
 # builds on a pull_request event.
 #
-# Explore starts when `needs-triage` is applied to an issue: by the human,
-# by the "User report" issue form at creation, or by the studio app, which
-# applies it again to start the next run while labelled issues remain. Also
-# on the human's dispatch by hand with `task: explore`. Never on an issue
-# merely opening. A run takes the oldest issue labelled `needs-triage`.
+# Explore starts when the human applies `needs-triage` to an issue, which
+# the "User report" issue form does at creation, on the `explore` repository
+# dispatch a finished run sends while labelled issues remain, and on the
+# human's dispatch by hand with `task: explore`. Never on an issue merely
+# opening. A run takes the oldest issue labelled `needs-triage`.
 #
 # Any other label, and any other PR, starts no job.
 
@@ -27,10 +27,11 @@ on:
     types: [labeled]
   pull_request:
     types: [closed]
-  # The run a finished one sends: a repository dispatch needs only the
-  # Contents write the implementer's token already has.
+  # The run a finished one sends: a repository dispatch needs only Contents
+  # write, which the implementer's token already has and explore mints for
+  # this alone.
   repository_dispatch:
-    types: [implementer]
+    types: [implementer, explore]
   workflow_dispatch:
     inputs:
       task:
@@ -58,6 +59,8 @@ concurrency:
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
       && format('{0}-implementer', github.repository)
       || (github.event_name == 'issues' && github.event.label.name == 'needs-triage'
+        && github.actor == vars.STUDIO_HUMAN_LOGIN
+      || github.event_name == 'repository_dispatch' && github.event.action == 'explore'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       || github.event_name == 'workflow_dispatch' && inputs.task == 'explore'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN))
@@ -93,10 +96,12 @@ jobs:
 
   # The OAuth token and the studio app's key only. Its own token reads the
   # code and the issues; the studio app's tokens, minted inside, claim, post
-  # and start the next run.
+  # and dispatch the next run.
   explore:
     if: >-
       github.event_name == 'issues' && github.event.label.name == 'needs-triage'
+        && github.actor == vars.STUDIO_HUMAN_LOGIN
+      || github.event_name == 'repository_dispatch' && github.event.action == 'explore'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)
       || github.event_name == 'workflow_dispatch' && inputs.task == 'explore'
         && (github.actor == vars.STUDIO_HUMAN_LOGIN || github.actor == vars.STUDIO_APP_LOGIN)

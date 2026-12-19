@@ -34,7 +34,8 @@ cases=(
   pick_outsider_edit_after_report_passed_over pick_latest_report_counts
   pick_marker_from_outsider_not_a_report pick_report_by_graphql_login_counts
   pick_outsider_issue_passed_over pick_app_issue_passed_over
-  pick_paused_skipped pick_label_by_app_taken pick_label_by_outsider_skipped
+  pick_paused_skipped pick_label_by_app_skipped pick_label_by_outsider_skipped
+  pick_next_run_dispatch_taken pick_next_run_dispatch_by_outsider_skipped
   pick_other_label_skipped pick_rerun_by_outsider_skipped pick_dispatch_by_hand_taken
   pick_dispatch_by_outsider_skipped pick_unset_human_skipped pick_login_case_ignored
   pick_unknown_event_skipped
@@ -177,11 +178,19 @@ case_pick_paused_skipped() {
   issue 4 1
   paused=yes decision=skip expected='STUDIO_PAUSED'
 }
-# A finished run starts the next by applying `needs-triage` again as the
-# studio app: its token has no Contents or Actions write to dispatch with.
-case_pick_label_by_app_taken() {
+# Only the human's label counts: the studio app never applies it.
+case_pick_label_by_app_skipped() {
   issue 4 1
-  actor="$APP" rerun_by="$APP" decision=take issue=4
+  actor="$APP" rerun_by="$APP" decision=skip expected='not the human'
+}
+# A finished run starts the next with a repository dispatch, as the studio app.
+case_pick_next_run_dispatch_taken() {
+  issue 4 1
+  event=repository_dispatch label='' actor="$APP" rerun_by="$APP" decision=take issue=4
+}
+case_pick_next_run_dispatch_by_outsider_skipped() {
+  issue 4 1
+  event=repository_dispatch label='' actor=mallory rerun_by=mallory decision=skip
 }
 case_pick_label_by_outsider_skipped() {
   issue 4 1
@@ -216,7 +225,7 @@ case_pick_login_case_ignored() {
 }
 case_pick_unknown_event_skipped() {
   issue 4 1
-  event=repository_dispatch decision=skip
+  event=pull_request decision=skip
 }
 
 run_pick_case() {
