@@ -1,0 +1,438 @@
+# Sharpen, reusable. Its clock, clock-sharpen.yml, calls it on a dispatch
+# by hand, and weekly once its `schedule` line is added. It turns what
+# automated review and the human caught on every project's PRs into one
+# studio PR of new standards, sharper review and new baseline checks. It
+# respects STUDIO_PAUSED: the gate checks it before anything is read.
+#
+# Four jobs, so the model never holds a token that can post:
+#
+# - `gate`: model-free. It reads the studio repo's PRs from `studio/sharpen`
+#   with the run's own token, and scripts/sharpen-gate.sh decides: the actor
+#   check, STUDIO_PAUSED, and skip while a sharpen PR is open. It gives
+#   "covered until", the time the last sharpen PR the studio app opened
+#   records in its body's first line, and this run's own, the time it read.
+# - `gather`: model-free. A studio app token narrowed to Issues and Pull
+#   requests read on the projects alone reads their PRs touched since "covered
+#   until" (scripts/sharpen-gather.sh), and scripts/sharpen-inputs.sh keeps
+#   the human's and the studio app's words in the window: findings marked
+#   "no standard yet", the human's replies after a review report, and the
+#   human's own reviews and comments on lines. With none, the run ends here,
+#   before the model starts, and "covered until" stays.
+# - `harness`: model-free steps check out the studio's main, each project's
+#   main beside it to read and dry-run against, and the template's
+#   dependencies. Then Claude Code, through the Claude Code GitHub Action in
+#   automation mode, with a 60-minute timeout, reads the inputs and makes
+#   one local commit per proposal, and answers with the proposals, the
+#   inputs each comes from and what it declined. Its only GitHub token is
+#   the run's own, which can't write, and the checkout keeps no
+#   credentials: it never pushes or posts. Its commits leave in a bundle.
+# - `post`: model-free, the only job that writes, in a clean checkout. It
+#   refuses commits that aren't one per proposal on top of main, or any
+#   commit that changes anything outside standards/, tasks/review/task.md, template/
+#   (but its .github/) and scripts/template-faults.sh. It writes the body
+#   (scripts/sharpen-post.sh), remakes each commit as the studio app with
+#   its proposal's title, force-pushes `studio/sharpen`, and opens the PR
+#   with a studio app token narrowed to Contents and Pull requests write on
+#   the studio repo only. The PR's first line records its "covered until":
+#   it moves forward only when a sharpen PR opens. With every input
+#   declined there is no commit, so no PR, and it stays.
+#
+# A failed run has nowhere to comment: GitHub emails a failed dispatch, and
+# the loose-ends issue counts a failed scheduled run.
+#
+# The task definition, tasks/sharpen/, and the scripts are read from this
+# commit of the studio repo: the clock runs only from main.
+#
+# It receives the OAuth token and the studio app's key, and nothing else:
+# the clock passes both by name, and holds the one concurrency group, with
+# no cancelling.
+
+name: sharpen
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "The organisation secret CLAUDE_CODE_OAUTH_TOKEN, for the harness step only."
+        required: true
+      STUDIO_APP_PRIVATE_KEY:
+        description: "The organisation secret STUDIO_APP_PRIVATE_KEY, for the reads and the posting, never the harness."
+        required: true
+
+permissions:
+  contents: read
+
+# bash with pipefail: a failed API read at the head of a pipeline fails its
+# step, instead of handing the next an empty list.
+defaults:
+  run:
+    shell: bash
+
+env:
+  REPO: ${{ github.repository }}
+  ORG: ${{ github.repository_owner }}
+  BRANCH: studio/sharpen
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      decision: ${{ steps.gate.outputs.decision }}
+      since: ${{ steps.gate.outputs.since }}
+      until: ${{ steps.gate.outputs.until }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/sharpen-gate.sh
+            scripts/lib/logins.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Sharpen PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$REPO/pulls?state=all&head=$ORG:$BRANCH&per_page=100" \
+            --jq '.[] | {number, state, author: (.user.login // ""), head: .head.ref, created: .created_at, body: (.body // "")}' |
+            jq -s . >"$RUNNER_TEMP/prs.json"
+          echo "Sharpen PRs: $(jq -r 'map("#\(.number) \(.state)") | join(", ") | if . == "" then "none" else . end' "$RUNNER_TEMP/prs.json")"
+
+      # "Until" is read before anything is gathered, so a word written while
+      # the run reads falls in the next run's window, never in neither.
+      - name: Gate
+        id: gate
+        env:
+          ACTOR: ${{ github.actor }}
+          RERUN_BY: ${{ github.triggering_actor }}
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          PAUSED: ${{ vars.STUDIO_PAUSED }}
+        run: |
+          echo "until=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$GITHUB_OUTPUT"
+          bash scripts/sharpen-gate.sh --event "$GITHUB_EVENT_NAME" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
+            --human "$HUMAN" --app "$APP" --paused "$PAUSED" --prs "$RUNNER_TEMP/prs.json" | tee "$RUNNER_TEMP/gate.txt"
+          cat "$RUNNER_TEMP/gate.txt" >>"$GITHUB_OUTPUT"
+          echo "**Sharpen:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")" >>"$GITHUB_STEP_SUMMARY"
+
+  gather:
+    name: gather
+    needs: gate
+    if: ${{ needs.gate.outputs.decision == 'run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      inputs: ${{ steps.inputs.outputs.inputs }}
+      projects: ${{ steps.projects.outputs.projects }}
+    env:
+      SINCE: ${{ needs.gate.outputs.since }}
+      UNTIL: ${{ needs.gate.outputs.until }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/list-projects.sh
+            scripts/sharpen-gather.sh
+            scripts/sharpen-inputs.sh
+          sparse-checkout-cone-mode: false
+
+      # Projects are public: the run's own token finds them.
+      - name: Projects
+        id: projects
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names="$(bash scripts/list-projects.sh "$ORG")"
+          echo "Projects: ${names//$'\n'/, }"
+          echo "projects=$(tr '\n' ' ' <<<"$names" | sed 's/ *$//')" >>"$GITHUB_OUTPUT"
+          echo "repositories=$(tr '\n' ',' <<<"$names" | sed 's/,*$//')" >>"$GITHUB_OUTPUT"
+
+      # The projects only: with none, there is nothing to read, and no token.
+      - name: Read token
+        id: read
+        if: ${{ steps.projects.outputs.repositories != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.projects.outputs.repositories }}
+          permission-issues: read
+          permission-pull-requests: read
+
+      - name: Gather
+        env:
+          GH_TOKEN: ${{ steps.read.outputs.token }}
+          PROJECTS: ${{ steps.projects.outputs.projects }}
+        run: |
+          # shellcheck disable=SC2086 # one word per project
+          bash scripts/sharpen-gather.sh --org "$ORG" --since "$SINCE" $PROJECTS >"$RUNNER_TEMP/found.json"
+
+      # No token. With no inputs, the run ends here.
+      - name: Inputs
+        id: inputs
+        env:
+          HUMAN: ${{ vars.STUDIO_HUMAN_LOGIN }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sharpen"
+          bash scripts/sharpen-inputs.sh --found "$RUNNER_TEMP/found.json" --human "$HUMAN" --app "$APP" \
+            --since "$SINCE" --until "$UNTIL" \
+            --inputs "$RUNNER_TEMP/sharpen/inputs.json" --text "$RUNNER_TEMP/sharpen/inputs.md" | tee -a "$GITHUB_OUTPUT"
+          inputs="$(jq length "$RUNNER_TEMP/sharpen/inputs.json")"
+          if ((inputs == 0)); then
+            echo "**Sharpen:** no new inputs after ${SINCE:-the start}: the run ends before the model starts." >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Sharpen:** $inputs inputs after ${SINCE:-the start} and up to $UNTIL." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: ${{ steps.inputs.outputs.inputs != '0' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sharpen-inputs
+          path: ${{ runner.temp }}/sharpen/
+          retention-days: 7
+          if-no-files-found: error
+
+  harness:
+    name: harness
+    needs: gather
+    if: ${{ needs.gather.outputs.inputs != '' && needs.gather.outputs.inputs != '0' }}
+    runs-on: ubuntu-latest
+    # The harness step's 60 minutes, the installs and the checkouts.
+    timeout-minutes: 90
+    outputs:
+      base: ${{ steps.base.outputs.base }}
+      commits: ${{ steps.bundle.outputs.commits }}
+    env:
+      PROJECTS: ${{ needs.gather.outputs.projects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sharpen-inputs
+          path: .sharpen
+
+      # Model-free. Each project's main, public, cloned with no credentials,
+      # for the model to read and to dry-run a new check against; and a
+      # local identity for the model's commits, which `post` remakes.
+      - name: Projects and base
+        id: base
+        run: |
+          printf '.sharpen/\n' >>.git/info/exclude
+          for name in $PROJECTS; do
+            git clone -q --depth 1 "https://github.com/$ORG/$name.git" ".sharpen/projects/$name"
+          done
+          git config user.name "sharpen harness"
+          git config user.email "sharpen@harness.invalid"
+          echo "base=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: template/package.json
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: template/.node-version
+          package-manager-cache: false
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: template
+
+      # The pin and the instructions from the task definition: the model and
+      # effort in its front matter, the instructions after it. Settings come
+      # from the runner's user only, never the checkout's `.claude/`, and no
+      # MCP server.
+      - name: Task definition
+        id: task
+        run: |
+          task=tasks/sharpen/task.md
+          front="$(awk 'NR == 1 && /^---$/ { on = 1; next } on && /^---$/ { exit } on' "$task")"
+          model="$(sed -n 's/^model: *//p' <<<"$front")"
+          effort="$(sed -n 's/^effort: *//p' <<<"$front")"
+          if [[ -z "$model" || -z "$effort" ]]; then
+            echo "::error::$task's front matter must name a model and an effort."
+            exit 1
+          fi
+          schema="$(jq -c . tasks/sharpen/outcome.schema.json)"
+          if [[ "$schema" == *"'"* ]]; then
+            echo "::error::tasks/sharpen/outcome.schema.json must hold no apostrophe: claude_args quotes it in single quotes."
+            exit 1
+          fi
+          tools=Read,Glob,Grep,Edit,Write,Bash
+          delimiter="EOF-$(openssl rand -hex 16)"
+          {
+            echo "args=--model $model --effort $effort --setting-sources user --tools $tools --allowedTools $tools --permission-mode dontAsk --strict-mcp-config --json-schema '$schema'"
+            echo "prompt<<$delimiter"
+            awk 'NR == 1 && /^---$/ { front = 1; next } front && /^---$/ { front = 0; next } !front' "$task"
+            echo "$delimiter"
+          } >>"$GITHUB_OUTPUT"
+          echo "Sharpen runs $model at $effort effort."
+
+      # The model edits files, runs the checks and commits locally. It holds
+      # no token that writes: the run's own can only read, and the checkout
+      # kept no credentials.
+      - name: Harness
+        id: harness
+        timeout-minutes: 60
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          prompt: ${{ steps.task.outputs.prompt }}
+          claude_args: ${{ steps.task.outputs.args }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          allowed_bots: ${{ vars.STUDIO_APP_LOGIN }}
+
+      # Model-free: the outcome, and the model's commits since main as a
+      # bundle, whatever else it left in the working tree. `post` judges
+      # both, in a checkout the model never ran code in. No hook runs.
+      - name: Bundle
+        id: bundle
+        env:
+          OUTCOME: ${{ steps.harness.outputs.structured_output }}
+          BASE: ${{ steps.base.outputs.base }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/harness"
+          printf '%s\n' "$OUTCOME" >"$RUNNER_TEMP/harness/outcome.json"
+          if ! jq -e 'type == "object"' "$RUNNER_TEMP/harness/outcome.json" >/dev/null 2>&1; then
+            echo "::error::The harness step gave no outcome."
+            exit 1
+          fi
+          if [[ -n "$(git -c core.hooksPath=/dev/null status --porcelain)" ]]; then
+            echo "::warning::The model left changes it didn't commit: they are dropped."
+          fi
+          commits="$(git rev-list --count "$BASE..HEAD" 2>/dev/null || echo 0)"
+          echo "commits=$commits" >>"$GITHUB_OUTPUT"
+          echo "The model made $commits commits, and proposed $(jq '.proposals | length' "$RUNNER_TEMP/harness/outcome.json")."
+          if ((commits > 0)); then
+            git -c core.hooksPath=/dev/null branch -f sharpen-model HEAD
+            git -c core.hooksPath=/dev/null bundle create "$RUNNER_TEMP/harness/model.bundle" "$BASE..sharpen-model"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sharpen-harness
+          path: ${{ runner.temp }}/harness/
+          retention-days: 7
+          if-no-files-found: error
+
+  post:
+    name: post
+    needs: [gate, gather, harness]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE: ${{ needs.harness.outputs.base }}
+      COMMITS: ${{ needs.harness.outputs.commits }}
+    steps:
+      # A clean checkout, at the commit the harness started from.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.harness.outputs.base }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sharpen-inputs
+          path: ${{ runner.temp }}/inputs
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sharpen-harness
+          path: ${{ runner.temp }}/harness
+
+      # The model's commits, judged: a straight line on top of main, and
+      # only in what sharpen may change. Nothing touches .github/: no model
+      # changes CI, and the posting token couldn't push it.
+      - name: The model's commits
+        run: |
+          if ((COMMITS > 0)); then
+            git fetch -q "$RUNNER_TEMP/harness/model.bundle" "refs/heads/sharpen-model:refs/sharpen/model"
+            refused=()
+            [[ "$(git rev-list --count "$BASE..refs/sharpen/model")" == "$COMMITS" ]] ||
+              refused+=("the bundle doesn't hold $COMMITS commits on top of main")
+            [[ -z "$(git rev-list --merges "$BASE..refs/sharpen/model")" ]] || refused+=("a merge commit")
+            # Each commit's own paths, so one a later commit undoes still counts.
+            changed="$(for commit in $(git rev-list "$BASE..refs/sharpen/model"); do
+              git diff-tree --no-commit-id --name-only -r "$commit"
+            done | sort -u)"
+            outside="$(grep -Ev '^(standards/[^/]+\.md|tasks/review/task\.md|scripts/template-faults\.sh|template/.+)$' <<<"$changed" || true)"
+            ci="$(grep '^template/\.github/' <<<"$changed" || true)"
+            [[ -z "$outside" ]] || refused+=("changes outside what sharpen may change: ${outside//$'\n'/, }")
+            [[ -z "$ci" ]] || refused+=("changes to the template's workflows, which no model may make: ${ci//$'\n'/, }")
+            if ((${#refused[@]} > 0)); then
+              printf '::error::The model'"'"'s commits are refused: %s\n' "${refused[@]}"
+              exit 1
+            fi
+            git diff --stat "$BASE" refs/sharpen/model
+          fi
+
+      - name: Texts
+        id: text
+        env:
+          PROJECTS: ${{ needs.gather.outputs.projects }}
+          SINCE: ${{ needs.gate.outputs.since }}
+          UNTIL: ${{ needs.gate.outputs.until }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+        run: |
+          bash scripts/sharpen-post.sh --outcome "$RUNNER_TEMP/harness/outcome.json" --inputs "$RUNNER_TEMP/inputs/inputs.json" \
+            --projects "$PROJECTS" --since "$SINCE" --until "$UNTIL" --commits "$COMMITS" --run-url "$RUN_URL" \
+            --body "$RUNNER_TEMP/body.md" --messages "$RUNNER_TEMP/messages.txt" | tee -a "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/body.md" >>"$GITHUB_STEP_SUMMARY"
+
+      # A scheduled run's event carries no repository, so not
+      # github.event.repository.name.
+      - name: Repo name
+        id: repo
+        run: echo "name=${REPO#*/}" >>"$GITHUB_OUTPUT"
+
+      - name: Studio app token
+        id: token
+        if: ${{ steps.text.outputs.proposals != '0' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.STUDIO_APP_CLIENT_ID }}
+          private-key: ${{ secrets.STUDIO_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.repo.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Each of the model's commits remade as the studio app, with its
+      # proposal's title, on the same tree; then the branch, force-pushed
+      # over the last sharpen PR's, which is closed, and the PR.
+      - name: Open the PR
+        if: ${{ steps.text.outputs.proposals != '0' }}
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
+          UNTIL: ${{ needs.gate.outputs.until }}
+          PROPOSALS: ${{ steps.text.outputs.proposals }}
+        run: |
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+          export GIT_AUTHOR_NAME="$APP" GIT_AUTHOR_EMAIL="$email" GIT_COMMITTER_NAME="$APP" GIT_COMMITTER_EMAIL="$email"
+          head="$BASE" n=0
+          for commit in $(git rev-list --reverse "$BASE..refs/sharpen/model"); do
+            n=$((n + 1))
+            head="$(git commit-tree "$commit^{tree}" -p "$head" -m "$(sed -n "${n}p" "$RUNNER_TEMP/messages.txt")" \
+              -m "Sharpen proposal $n of $PROPOSALS: the PR body says which inputs it comes from.")"
+          done
+          git log --format='%h %an %s' "$BASE..$head"
+
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$basic"
+          git -c http.extraheader="AUTHORIZATION: basic $basic" push -q --force \
+            "https://github.com/$REPO.git" "$head:refs/heads/$BRANCH"
+          title="Sharpen: $PROPOSALS proposal$( ((PROPOSALS == 1)) || echo s), up to ${UNTIL:0:10}"
+          # The clock runs only from main.
+          url="$(gh pr create -R "$REPO" --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md")"
+          echo "Sharpen PR opened: $url" | tee -a "$GITHUB_STEP_SUMMARY"

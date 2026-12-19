@@ -1,0 +1,58 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "proposals", "declined"],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Two or three sentences on what this run proposes, and why, for the PR description."
+    },
+    "proposals": {
+      "type": "array",
+      "description": "One per commit, in commit order. Empty when every input is declined.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "title", "why", "inputs", "dry_runs"],
+        "properties": {
+          "kind": { "enum": ["new-standard", "standard-change", "standard-retirement", "review-task", "baseline-check"] },
+          "title": { "type": "string", "minLength": 1, "description": "One line: the commit message." },
+          "why": { "type": "string", "minLength": 1, "description": "What it changes and what it would have caught." },
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "description": "The ids of the inputs it comes from, such as I3.",
+            "items": { "type": "string", "pattern": "^I[0-9]+$" }
+          },
+          "dry_runs": {
+            "type": "array",
+            "description": "For a baseline-check, its adoption dry run in each project. Empty for every other kind.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["project", "result"],
+              "properties": {
+                "project": { "type": "string", "minLength": 1 },
+                "result": { "type": "string", "minLength": 1, "description": "One line: which files fail and would go on the exception list, or that it passes as it is." }
+              }
+            }
+          }
+        }
+      }
+    },
+    "declined": {
+      "type": "array",
+      "description": "The inputs no proposal comes from, and why each calls for none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["inputs", "why"],
+        "properties": {
+          "inputs": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^I[0-9]+$" } },
+          "why": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
