@@ -403,7 +403,8 @@ jobs:
       # The claim released, then the failure comment, so the comment is the
       # issue's latest word. With the report posted and only the label swap
       # failed, the pick would pass the issue over, so the comment names the
-      # label to apply instead of `needs-triage`.
+      # labels to swap instead of `needs-triage`. A post step that failed may
+      # have posted all the same, such as on a timeout, so it says that too.
       - name: Release the claim
         if: ${{ always() && steps.posted.outputs.posted != 'true' && steps.token.outputs.token != '' }}
         env:
@@ -427,7 +428,9 @@ jobs:
               || 'Posting the explore report failed. `agent-working` is removed.' }}
           retry: >-
             ${{ steps.post.outputs.commented == 'true'
-              && format('Apply `{0}` by hand, the label the report gets. `needs-triage` starts no new run until you add a comment or edit the issue.', steps.text.outputs.add)
+              && format('Apply `{0}` by hand, the label the report gets, and remove `{1}` if an earlier report left it. `needs-triage` starts no new run until you add a comment or edit the issue.', steps.text.outputs.add, steps.text.outputs.add == 'needs-info' && 'ready-for-human' || 'needs-info')
+              || contains(fromJSON('["failure", "cancelled"]'), steps.post.outcome)
+              && 'If the report is above all the same, add a comment or edit the issue first. Then apply `needs-triage` again to start a new run.'
               || 'Apply `needs-triage` again to start a new run.' }}
 
       # The failure comment ran: the run is red.
