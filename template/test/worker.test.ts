@@ -40,7 +40,7 @@ const stack = beforeAll(deploy(Stack))
 
 afterAll.skipIf(stageNamedOutside)(destroy(Stack))
 
-const Version = Schema.Struct({ id: Schema.String })
+const Version = Schema.Struct({ id: Schema.String, commit: Schema.String })
 
 // NOTE: A Worker just created on workers.dev can answer 404 for well over a
 // minute, on its own routes and its assets alike, while its new hostname
@@ -109,13 +109,14 @@ test(
   }),
 )
 
-// The studio's prod.yml waits until `/api/version` answers the stack's
-// versionId output, so a project must provide both, and on a real stage a PR
-// that breaks either fails here, not in its production deploy. Right after a
+// The studio's prod.yml waits until `/api/version` answers the commit it
+// deployed, so a project must answer it, and on a real stage a PR that breaks
+// that fails here, not in its production deploy. preview.yml sets the commit
+// as `STUDIO_COMMIT`, which the deploy above hands the Worker. Right after a
 // deploy the version before can still answer, as it does on every push to a
 // PR after the first, so it is asked again as long as the Worker was waited
-// for. Locally Alchemy gives no versionId output, and the binding answers a
-// random id each time workerd starts, so there any id will do.
+// for. Locally `STUDIO_COMMIT` is unset and the Worker answers `dev`, so
+// there any commit will do (studio ADR 0007).
 test(
   'answers its version',
   Effect.gen(function* () {
@@ -123,25 +124,27 @@ test(
 
     if (local) {
       const version = yield* getVersion(url)
-      expect(version.id).not.toBe('')
+      expect(version.commit).not.toBe('')
       return
     }
 
-    const { versionId } = yield* stack
-    if (versionId === undefined) {
+    const commit = yield* Config.String('STUDIO_COMMIT').pipe(
+      Config.withDefault('dev'),
+    )
+    if (commit === '' || commit === 'dev') {
       return yield* Effect.die(
         new Error(
-          'The stack has no versionId output, which prod.yml needs: see alchemy.run.ts',
+          "STUDIO_COMMIT is not set to a commit, so nothing says which version should answer: the studio's preview.yml sets it",
         ),
       )
     }
     const version = yield* getVersion(url).pipe(
       Effect.repeat({
-        until: ({ id }) => id === versionId,
+        until: ({ commit: answered }) => answered === commit,
         ...retryUntilServing,
       }),
     )
-    expect(version.id).toBe(versionId)
+    expect(version.commit).toBe(commit)
   }),
   { timeout: 150_000 },
 )
