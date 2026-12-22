@@ -2,6 +2,7 @@ import * as Alchemy from 'alchemy'
 import { ALCHEMY_DEV } from 'alchemy/Phase'
 import * as RemovalPolicy from 'alchemy/RemovalPolicy'
 import { Stage } from 'alchemy/Stage'
+import * as Config from 'effect/Config'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 
@@ -21,15 +22,21 @@ const retainInProduction = RemovalPolicy.retain(
 
 export const Visits = Cloudflare.KV.Namespace('Visits').pipe(retainInProduction)
 
-// NOTE: The studio's prod.yml needs two things from every project: the stack's
-// `versionId` output, the version this deploy uploaded, and `/api/version`,
-// which answers the id of the version serving the request. It waits until the
-// two match, so its smoke check never passes on the version before.
+// NOTE: The commit this deploy builds: the studio's prod.yml and preview.yml
+// set `STUDIO_COMMIT` to it, and it is `dev` when unset, as in local dev.
+// `/api/version` answers it, and the studio's checks wait until it does, so
+// they never pass on the version before, which can still answer right after
+// a deploy. Every project keeps both halves (studio ADR 0007).
+const commit = Effect.runSync(
+  Config.String('STUDIO_COMMIT').pipe(Config.withDefault('dev')),
+)
+
 export const Website = Cloudflare.Website.EffectUI('Website', {
   main: 'src/worker.ts',
   env: {
     VISITS: Visits,
     CF_VERSION_METADATA: Cloudflare.Workers.VersionMetadata(),
+    STUDIO_COMMIT: commit,
   },
   assets: { runWorkerFirst: ['/api/*'] },
 })
@@ -57,6 +64,6 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const website = yield* Website
 
-    return { url: website.url, versionId: website.versionId }
+    return { url: website.url }
   }),
 )

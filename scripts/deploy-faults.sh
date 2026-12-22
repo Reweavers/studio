@@ -23,9 +23,10 @@ server_pid=""
 trap 'if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null; wait "$server_pid" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
 
 cases=(
-  allow_prod_output prod_output_without_version prod_output_without_url
+  allow_prod_output allow_prod_output_without_version prod_output_without_url
   prod_state_unreadable
-  allow_smoke_current allow_smoke_after_old_version smoke_old_version_forever
+  allow_smoke_current allow_smoke_after_commit_before smoke_commit_before_forever
+  smoke_without_commit smoke_no_commit_expected
   smoke_version_503 smoke_version_not_json smoke_root_503 smoke_not_listening
   allow_preview_output allow_preview_without_url
   allow_destroyed destroy_stage_still_there destroy_store_unreadable
@@ -46,9 +47,10 @@ EOF
 printf '#!/usr/bin/env bash\n' >"$work/bin/sleep"
 chmod +x "$work/bin/pnpm" "$work/bin/sleep"
 
-# The production URL. Each request reads $work/site.json: `versions`, the ids
-# /api/version answers in turn (the last one for good), `version_status`,
-# `version_body` in place of the id's JSON, and `root_status` for /.
+# The production URL. Each request reads $work/site.json: `commits`, the
+# commits /api/version answers in turn (the last one for good), each beside a
+# version id, `version_status`, `version_body` in place of that JSON, and
+# `root_status` for /.
 cat >"$work/site.py" <<'EOF'
 import http.server, json, sys
 config_path, port_path = sys.argv[1], sys.argv[2]
@@ -59,11 +61,11 @@ class Site(http.server.BaseHTTPRequestHandler):
         with open(config_path) as f:
             site = json.load(f)
         if self.path == "/api/version":
-            versions = site.get("versions", ["none"])
-            version = versions[min(answered, len(versions) - 1)]
+            commits = site.get("commits", ["none"])
+            commit = commits[min(answered, len(commits) - 1)]
             answered += 1
             status = site.get("version_status", 200)
-            body = site.get("version_body") or json.dumps({"id": version})
+            body = site.get("version_body") or json.dumps({"id": "version-" + str(answered), "commit": commit})
         else:
             status, body = site.get("root_status", 200), "<div id=\"root\"></div>"
         self.send_response(status)
@@ -120,62 +122,75 @@ prod_url() { workflow=prod.yml step='Production URL'; }
 case_allow_prod_output() {
   prod_url
   ALCHEMY_OUTPUT="$(output_with "$URL_LINE"$'\n'"$VERSION_LINE")"
-  expected='version=v2'
+  expected='url=https://demo-website-prod-abc.demo.workers.dev'
 }
-case_prod_output_without_version() {
+# The template's output has no versionId any more: the smoke check waits for
+# the commit instead.
+case_allow_prod_output_without_version() {
   prod_url
   ALCHEMY_OUTPUT="$(output_with "${URL_LINE%,}")"
-  expected='needs a url and a versionId'
+  expected='url=https://demo-website-prod-abc.demo.workers.dev'
 }
 case_prod_output_without_url() {
   prod_url
   ALCHEMY_OUTPUT="$(output_with "$VERSION_LINE")"
-  expected='needs a url and a versionId'
+  expected='needs a url'
 }
 case_prod_state_unreadable() {
   prod_url
   ALCHEMY_OUTPUT='Error: path does not exist: demo/prod/output'
   ALCHEMY_STATUS=1
-  expected='needs a url and a versionId'
+  expected='needs a url'
 }
 
-# The smoke check against the site, expecting version v2.
+# The smoke check against the site, expecting commit c2, STUDIO_COMMIT.
 smoke() {
   workflow=prod.yml step='Smoke check'
   site "$1"
-  URL="$site" VERSION=v2
+  URL="$site"
 }
 
 case_allow_smoke_current() {
-  smoke '{"versions": ["v2"]}'
-  expected='answers version v2, and HTTP 200'
+  smoke '{"commits": ["c2"]}'
+  expected='answers commit c2, and HTTP 200'
 }
 # Right after a deploy the version before can still answer.
-case_allow_smoke_after_old_version() {
-  smoke '{"versions": ["v1", "v1", "v2"]}'
-  expected='Attempt 2: HTTP 200, version v1'
+case_allow_smoke_after_commit_before() {
+  smoke '{"commits": ["c1", "c1", "c2"]}'
+  expected='Attempt 2: HTTP 200, commit c1'
 }
-case_smoke_old_version_forever() {
-  smoke '{"versions": ["v1"]}'
-  expected='never version v2'
+case_smoke_commit_before_forever() {
+  smoke '{"commits": ["c1"]}'
+  expected='never commit c2'
+}
+# A project whose /api/version answers only the version id, as before #79.
+case_smoke_without_commit() {
+  smoke '{"commits": ["c2"], "version_body": "{\"id\": \"v2\"}"}'
+  expected='commit none: never commit c2'
+}
+# With no commit to wait for, a site answering none would pass.
+case_smoke_no_commit_expected() {
+  smoke '{"version_body": "<!doctype html>"}'
+  STUDIO_COMMIT=''
+  expected='No commit to wait for'
 }
 case_smoke_version_503() {
-  smoke '{"versions": ["v2"], "version_status": 503}'
+  smoke '{"commits": ["c2"], "version_status": 503}'
   expected='answered HTTP 503'
 }
 # A project without /api/version: its assets answer instead.
 case_smoke_version_not_json() {
   smoke '{"version_body": "<!doctype html>"}'
-  expected='HTTP 200, version none'
+  expected='HTTP 200, commit none'
 }
 case_smoke_root_503() {
-  smoke '{"versions": ["v2"], "root_status": 503}'
-  expected='answers version v2, but HTTP 503'
+  smoke '{"commits": ["c2"], "root_status": 503}'
+  expected='answers commit c2, but HTTP 503'
 }
 case_smoke_not_listening() {
-  smoke '{"versions": ["v2"]}'
+  smoke '{"commits": ["c2"]}'
   URL='http://127.0.0.1:9'
-  expected='HTTP 000, version none'
+  expected='HTTP 000, commit none'
 }
 
 preview_url() { workflow=preview.yml step='Preview URL'; }
@@ -222,7 +237,8 @@ selected=("$@")
 
 wrong=0
 for name in "${selected[@]}"; do
-  workflow="" step="" expected="" URL="" VERSION=""
+  # STUDIO_COMMIT as prod.yml's job env sets it, to the commit deployed.
+  workflow="" step="" expected="" URL="" STUDIO_COMMIT=c2
   ALCHEMY_OUTPUT="" ALCHEMY_STATUS=0
   "case_$name"
 
@@ -239,7 +255,7 @@ for name in "${selected[@]}"; do
   status=0
   output="$(cd "$work/project" && env PATH="$work/bin:$PATH" \
     ALCHEMY_OUTPUT="$ALCHEMY_OUTPUT" ALCHEMY_STATUS="$ALCHEMY_STATUS" \
-    URL="$URL" VERSION="$VERSION" STAGE=pr-1 \
+    URL="$URL" STUDIO_COMMIT="$STUDIO_COMMIT" STAGE=pr-1 \
     GITHUB_OUTPUT="$work/github-output" GITHUB_STEP_SUMMARY="$work/step-summary" \
     bash --noprofile --norc -eo pipefail "$script" 2>&1)" || status=$?
   output+=$'\n'"$(cat "$work/github-output")"

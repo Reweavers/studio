@@ -29,9 +29,12 @@ export default {
   async fetch(request: Request, env: WebsiteEnv): Promise<Response> {
     const url = new URL(request.url)
 
-    // The studio's prod.yml smoke check asks this: see alchemy.run.ts.
+    // The studio's checks ask this for the commit: see alchemy.run.ts.
     if (url.pathname === '/api/version') {
-      return Response.json({ id: env.CF_VERSION_METADATA.id })
+      return Response.json({
+        id: env.CF_VERSION_METADATA.id,
+        commit: env.STUDIO_COMMIT,
+      })
     }
 
     if (url.pathname === '/api/visits') {
