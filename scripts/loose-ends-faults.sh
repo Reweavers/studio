@@ -32,6 +32,7 @@ cases=(
   stale_claim stale_claim_with_run_in_progress
   failure_latest failure_followed_up failure_app_comment_without_marker failure_marker_not_by_app failure_app_login_forms
   failed_scheduled_this_week failed_scheduled_older_not_counted
+  sharpen_held_over_7_days sharpen_open_7_days_not_counted sharpen_other_branch_not_counted
   schedule_off_for_inactivity schedule_off_by_hand_not_counted
   behind_template behind_template_stamp_unknown alerts_per_project
   renewal_at_30_days renewal_at_31_days_not_counted renewal_expired renewal_unset
@@ -60,7 +61,7 @@ found() {
 item() {
   local entry
   entry="$(jq -cn --arg url "$SCRATCH/issues/7" '{type: "issue", url: $url, title: "A loose end",
-    created: "2026-12-08T06:00:00Z", draft: false, author: "yarrow", labels: [], last_comment: null}' | jq -c "$3")"
+    created: "2026-12-08T06:00:00Z", draft: false, author: "yarrow", head: null, labels: [], last_comment: null}' | jq -c "$3")"
   found "(.repos[] | select(.name == \"$1\") | .$2) += [$entry]"
 }
 
@@ -84,9 +85,8 @@ case_allow_nothing() {
   json='.total == 0 and (.kinds | length) == 13'
 }
 case_unbuilt_kinds_count_zero() {
-  expected='| Sharpen held (not built yet) | 0 | – | 0 |
-| Ratchet skips (not built yet) | – | 0 | 0 |'
-  json='[.kinds[] | select(.built | not) | .id] == ["sharpen_held", "ratchet_skips", "upgrade_held"]'
+  expected='| Ratchet skips (not built yet) | – | 0 | 0 |'
+  json='[.kinds[] | select(.built | not) | .id] == ["ratchet_skips", "upgrade_held"]'
 }
 
 case_waiting_issue() {
@@ -157,6 +157,22 @@ case_failed_scheduled_this_week() {
 case_failed_scheduled_older_not_counted() {
   item studio scheduled_failures '{url: "https://github.com/Reweavers/studio/actions/runs/1", title: "loose ends", created: "2026-12-02T05:59:00Z"}'
   json='.total == 0'
+}
+
+# The sharpen PR: the studio app's, from studio/sharpen, open more than 7 days.
+case_sharpen_held_over_7_days() {
+  item studio open '.type = "pr" | .author = "reweavers-studio" | .head = "studio/sharpen"
+    | .url = "https://github.com/Reweavers/studio/pull/80" | .created = "2026-12-01T05:59:00Z"'
+  expected="| Sharpen held | [1]($STUDIO/pulls?q=is%3Apr%20is%3Aopen%20head%3Astudio%2Fsharpen), open 8 days | – | 1 |"
+}
+case_sharpen_open_7_days_not_counted() {
+  item studio open '.type = "pr" | .author = "reweavers-studio" | .head = "studio/sharpen" | .created = "2026-12-02T06:00:00Z"'
+  json='(.kinds[] | select(.id == "sharpen_held") | .total) == 0'
+}
+case_sharpen_other_branch_not_counted() {
+  item studio open '.type = "pr" | .author = "reweavers-studio" | .head = "studio/upgrade" | .created = "2026-12-01T05:00:00Z"'
+  item studio open '.type = "pr" | .author = "yarrow" | .head = "studio/sharpen" | .created = "2026-12-01T05:00:00Z"'
+  json='(.kinds[] | select(.id == "sharpen_held") | .total) == 0'
 }
 
 case_schedule_off_for_inactivity() {

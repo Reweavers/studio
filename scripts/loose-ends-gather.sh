@@ -7,8 +7,8 @@
 #
 # Per repo, the studio repo first:
 #
-# - open: its open issues and PRs, with labels, author and latest comment,
-#   at most 100 of each;
+# - open: its open issues and PRs, with labels, author, a PR's branch and
+#   latest comment, at most 100 of each;
 # - workflows: every workflow and its state, which shows one GitHub
 #   disabled for inactivity;
 # - scheduled_failures: scheduled runs that failed since 8 days ago, the
@@ -66,7 +66,7 @@ query='query($owner: String!, $name: String!) {
     }
     pullRequests(states: OPEN, first: 100) {
       pageInfo { hasNextPage }
-      nodes { url title createdAt isDraft author { login } labels(first: 50) { nodes { name } }
+      nodes { url title createdAt isDraft headRefName author { login } labels(first: 50) { nodes { name } }
               comments(last: 1) { nodes { author { login } body } } }
     }
   }
@@ -82,6 +82,7 @@ repo() {
   open="$(jq -c '.data.repository
     | [(.issues.nodes[] | . + {type: "issue", isDraft: false}), (.pullRequests.nodes[] | . + {type: "pr"})]
     | map({type, url, title, created: .createdAt, draft: .isDraft, author: (.author.login // ""),
+           head: .headRefName,
            labels: [.labels.nodes[].name],
            last_comment: (.comments.nodes[0] | if . == null then null else {author: (.author.login // ""), body} end)})' <<<"$open")"
   workflows="$(gh api --paginate "repos/$org/$name/actions/workflows?per_page=100" \
