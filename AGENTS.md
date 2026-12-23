@@ -15,6 +15,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 ## The studio
 
 - The design is `docs/spec.md`; each ticket links the sections it builds on.
+- Deliberate faults a ticket lists are shown live on `Reweavers/scratch`: see `docs/agents/live-faults.md`.
 - Changing `template/`: run `scripts/template-faults.sh`. A new or changed gate in `template/scripts/check.sh` gets a `fault_<gate>` there.
 - Changing a step script in `.github/workflows/prod.yml`, `preview.yml` or `destroy.yml`: run `scripts/deploy-faults.sh`. A new or changed outcome gets a `case_<what>` there; one the step must pass is named `allow_<what>`.
 - Alchemy is in beta and its docs lag: for how it behaves, read its source in `template/node_modules/alchemy/src` and `template/node_modules/@alchemy.run/cloudflare/src`.
