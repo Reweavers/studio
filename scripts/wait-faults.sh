@@ -151,11 +151,11 @@ could not read'
 }
 
 # A job name with quotes and a jq interpolation stays text; and a notice
-# read that fails is said, whichever job it was.
+# read that fails is said even when a later read succeeds.
 case_allow_notice_name_quoted_and_read_failed() {
   run 10 pr success | runs
-  { check 100 'odd "job" \(1)' github-actions success 1; check 101 'later / job' github-actions success 1; } | checks
-  echo '[{"annotation_level": "notice", "title": "Gate", "message": "skip: fine."}]' >"$FAKE/annotations-100.json"
+  { check 100 'earlier / job' github-actions success 1; check 101 'odd "job" \(1)' github-actions success 1; } | checks
+  echo '[{"annotation_level": "notice", "title": "Gate", "message": "skip: fine."}]' >"$FAKE/annotations-101.json"
   expected='notice     odd "job" \(1)  Gate: skip: fine.
 (could not read the jobs'"'"' notices)'
 }
