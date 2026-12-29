@@ -8,6 +8,7 @@ Standards are added, changed and retired by the sharpen task's PRs, which the hu
 
 - [Effect.gen inline, Effect.fn for reusable functions](effect-gen-and-effect-fn.md)
 - [Fail with return yield*](return-yield-errors.md)
+- [Effect.tryPromise for a Promise that can reject](try-promise-when-it-can-reject.md)
 - [Errors are tagged Schema classes](tagged-errors.md)
 - [Parse untrusted data with Schema](schema-for-untrusted-data.md)
 - [Services for behaviour with a seam](services-for-behaviour.md)
