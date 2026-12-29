@@ -29,13 +29,17 @@
 #   `needs-info`. Its only GitHub token is the run's own, which can't
 #   write, and the checkout keeps no credentials: it never pushes or posts.
 #   Model-free steps then run `pnpm check` (main's scripts/check.sh) and
-#   commit the working tree as the studio app, into a bundle for `post`. A
-#   change to a workflow, which no model may make, fails the run.
+#   commit the working tree into a bundle for `post`. Only that commit's
+#   files count: the model ran code in this job, so anything else the bundle
+#   carries may be its doing (ADR 0008). A change to a workflow, which no
+#   model may make, fails the run.
 # - `post`: model-free, the only job that writes to the project. A studio app
 #   token narrowed to Contents, Pull requests and Issues write. On `built`,
-#   it pushes the branch and opens the PR with "Closes #n", the model's
-#   summary and what it was unsure of, ready if `pnpm check` passed, or else
-#   a draft labelled `ready-for-human`, which review skips; then it removes
+#   it makes the commit anew from the bundle's files alone, as the studio
+#   app on the base with the ticket's title, pushes it as the branch and
+#   opens the PR with "Closes #n", the model's summary and what it was
+#   unsure of, ready if `pnpm check` passed, or else a draft labelled
+#   `ready-for-human`, which review skips; then it removes
 #   `agent-working`. On `needs-info`, no PR: the questions go on the issue
 #   and the label becomes `needs-info`. On a failure anywhere after the
 #   claim, cancelling included, it removes `agent-working` and posts the
@@ -359,18 +363,16 @@ jobs:
             echo "checks=failed" >>"$GITHUB_OUTPUT"
           fi
 
-      # Model-free: the working tree as one commit by the studio app on the
-      # branch, whatever the model did to git, and as a bundle for `post`.
-      # No hook runs. A change to a workflow is refused: no model changes CI,
-      # and the posting token couldn't push it.
+      # Model-free: the working tree as one commit on the base, whatever the
+      # model did to git, as a bundle for `post`. Only its files count: post
+      # makes the commit anew, so its author and message here are
+      # placeholders. No hook runs. A change to a workflow is refused: no
+      # model changes CI, and the posting token couldn't push it.
       - name: Commit
         id: commit
         if: ${{ steps.outcome.outputs.outcome == 'built' }}
         env:
-          GH_TOKEN: ${{ github.token }}
           BASE: ${{ steps.read.outputs.base }}
-          APP: ${{ vars.STUDIO_APP_LOGIN }}
-          TITLE: ${{ needs.pick.outputs.title }}
         run: |
           rm -rf .implementer .studio
           git reset -q --soft "$BASE"
@@ -387,9 +389,8 @@ jobs:
             echo "::error::The model changed a workflow, which no model may: ${workflows//$'\n'/, }."
             exit 1
           fi
-          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
-          git -c core.hooksPath=/dev/null -c user.name="$APP" -c user.email="$email" \
-            commit -q --no-verify -m "$TITLE" -m "For #$ISSUE, by the implementer."
+          git -c core.hooksPath=/dev/null -c user.name=implementer -c user.email=implementer@invalid \
+            commit -q --no-verify -m "The implementer's files for #$ISSUE"
           git update-ref "refs/heads/$BRANCH" HEAD
           git bundle create "$RUNNER_TEMP/implementer/branch.bundle" "$BASE..refs/heads/$BRANCH"
           git show --stat --format='%h %s' HEAD
@@ -467,10 +468,13 @@ jobs:
           persist-credentials: false
 
       # The branch, then the PR: ready, or a draft for the human labelled
-      # `ready-for-human`. A rebuilt branch replaces one a run left behind;
-      # an open PR from it, which a re-run of this job finds, is updated.
-      # The harness job refused a workflow change already, but in a checkout
-      # the model had run code in: this clean one checks the commit again.
+      # `ready-for-human`. In a checkout no model ran code in, the commit is
+      # made anew from the bundle's files alone, by the studio app on the
+      # base with the ticket's title, whatever the bundle's commit says
+      # (ADR 0008). A rebuilt branch replaces one a run left behind; an open
+      # PR from it, which a re-run of this job finds, is updated. The harness
+      # job refused a workflow change already, but in a checkout the model
+      # had run code in: this clean one checks the commit again.
       - name: Open the PR
         id: open
         if: ${{ steps.text.outputs.outcome == 'built' }}
@@ -479,10 +483,23 @@ jobs:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           DRAFT: ${{ steps.text.outputs.draft }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          APP: ${{ vars.STUDIO_APP_LOGIN }}
         run: |
           basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           echo "::add-mask::$basic"
-          git fetch -q "$RUNNER_TEMP/implementer/branch.bundle" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          git fetch -q "$RUNNER_TEMP/implementer/branch.bundle" "refs/heads/$BRANCH:refs/heads/bundled"
+          base="$(git rev-parse HEAD)"
+          if [[ "$(git rev-list --count "$base..bundled")" != 1 || "$(git rev-parse bundled^)" != "$base" ]]; then
+            echo "::error::The bundle isn't one commit on $base."
+            exit 1
+          fi
+          email="$(gh api "users/$APP" --jq .id)+$APP@users.noreply.github.com"
+          commit="$(GIT_AUTHOR_NAME="$APP" GIT_AUTHOR_EMAIL="$email" \
+            GIT_COMMITTER_NAME="$APP" GIT_COMMITTER_EMAIL="$email" \
+            git commit-tree "$(git rev-parse 'bundled^{tree}')" -p "$base" \
+            -m "$TITLE" -m "For #$ISSUE, by the implementer.")"
+          git update-ref "refs/heads/$BRANCH" "$commit"
+          git log -1 --format='%h %an%n%B' "refs/heads/$BRANCH"
           workflows="$(git diff --name-only HEAD "refs/heads/$BRANCH" -- .github/workflows)"
           if [[ -n "$workflows" ]]; then
             # The names are the model's: the failure comment gets a count.
