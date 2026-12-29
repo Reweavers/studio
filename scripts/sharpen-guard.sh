@@ -12,11 +12,10 @@
 # the human may drop any commit, so a change a later one undoes still counts.
 #
 # Usage, from the studio repo's root:
-#   scripts/sharpen-guard.sh --base REV --head REV --commits N
+#   scripts/sharpen-guard.sh --base REV --head REV
 #
 #   --base     the commit of main the harness started from
 #   --head     the model's last commit
-#   --commits  how many commits the harness counted
 #
 # Prints one line per breach and exits 1 if there is any, 0 if none.
 
@@ -24,17 +23,16 @@ set -euo pipefail
 
 die() { printf 'error: %s\n' "$1" >&2; exit 2; }
 
-base="" head="" commits=""
+base="" head=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --base) base="$2" ;;
     --head) head="$2" ;;
-    --commits) commits="$2" ;;
     *) die "unknown argument: $1" ;;
   esac
   shift 2 || die "$1 needs a value"
 done
-[[ -n "$base" && -n "$head" && "$commits" =~ ^[0-9]+$ ]] || die "usage: $0 --base REV --head REV --commits N"
+[[ -n "$base" && -n "$head" ]] || die "usage: $0 --base REV --head REV"
 git rev-parse -q --verify "$base^{commit}" >/dev/null || die "no commit $base"
 git rev-parse -q --verify "$head^{commit}" >/dev/null || die "no commit $head"
 
@@ -47,7 +45,6 @@ breach() {
 git merge-base --is-ancestor "$base" "$head" || breach "the commits aren't on top of main"
 
 count="$(git rev-list --count "$base..$head")"
-((count == commits)) || breach "$count commits on top of main, not $commits"
 
 # With main an ancestor and one parent each, the commits are a straight
 # line from main. --root: without it, diff-tree lists nothing for a commit

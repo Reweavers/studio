@@ -121,6 +121,10 @@ jobs:
             --human "$HUMAN" --app "$APP" --paused "$PAUSED" --prs "$RUNNER_TEMP/prs.json" | tee "$RUNNER_TEMP/gate.txt"
           cat "$RUNNER_TEMP/gate.txt" >>"$GITHUB_OUTPUT"
           echo "**Sharpen:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")" >>"$GITHUB_STEP_SUMMARY"
+          # The decision as a notice too: the API returns annotations, so
+          # scripts/wait-for-runs.sh prints it without the log.
+          notice="$(sed -n 's/^decision=//p' "$RUNNER_TEMP/gate.txt"): $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")"
+          echo "::notice title=Sharpen gate::${notice//%/%25}"
 
   gather:
     name: gather
@@ -211,7 +215,6 @@ jobs:
     timeout-minutes: 90
     outputs:
       base: ${{ steps.base.outputs.base }}
-      commits: ${{ steps.bundle.outputs.commits }}
     env:
       PROJECTS: ${{ needs.gather.outputs.projects }}
     steps:
@@ -313,7 +316,6 @@ jobs:
             echo "::warning::The model left changes it didn't commit: they are dropped."
           fi
           commits="$(git rev-list --count "$BASE..HEAD" 2>/dev/null || echo 0)"
-          echo "commits=$commits" >>"$GITHUB_OUTPUT"
           echo "The model made $commits commits, and proposed $(jq '.proposals | length' "$RUNNER_TEMP/harness/outcome.json")."
           if ((commits > 0)); then
             git -c core.hooksPath=/dev/null branch -f sharpen-model HEAD
@@ -334,7 +336,6 @@ jobs:
     timeout-minutes: 10
     env:
       BASE: ${{ needs.harness.outputs.base }}
-      COMMITS: ${{ needs.harness.outputs.commits }}
     steps:
       # A clean checkout, at the commit the harness started from.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,12 +354,17 @@ jobs:
           path: ${{ runner.temp }}/harness
 
       # The model's commits, judged by this checkout's own guard, at main's
-      # commit: the model never touched it.
+      # commit: the model never touched it. They are counted here, from the
+      # bundle: a count the harness job wrote after the model started would
+      # be a claim (ADR 0008). No bundle means no commits.
       - name: The model's commits
+        id: commits
         run: |
-          if ((COMMITS > 0)); then
+          count=0
+          if [[ -f "$RUNNER_TEMP/harness/model.bundle" ]]; then
             git fetch -q "$RUNNER_TEMP/harness/model.bundle" "refs/heads/sharpen-model:refs/sharpen/model"
-            if ! breaches="$(bash scripts/sharpen-guard.sh --base "$BASE" --head refs/sharpen/model --commits "$COMMITS")"; then
+            count="$(git rev-list --count "$BASE..refs/sharpen/model")"
+            if ! breaches="$(bash scripts/sharpen-guard.sh --base "$BASE" --head refs/sharpen/model)"; then
               echo "$breaches"
               echo "::error::The model's commits are refused: the lines above say why."
               exit 1
@@ -366,6 +372,7 @@ jobs:
             echo "$breaches"
             git diff --stat "$BASE" refs/sharpen/model
           fi
+          echo "count=$count" >>"$GITHUB_OUTPUT"
 
       - name: Texts
         id: text
@@ -374,6 +381,7 @@ jobs:
           SINCE: ${{ needs.gate.outputs.since }}
           UNTIL: ${{ needs.gate.outputs.until }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}
+          COMMITS: ${{ steps.commits.outputs.count }}
         run: |
           bash scripts/sharpen-post.sh --outcome "$RUNNER_TEMP/harness/outcome.json" --inputs "$RUNNER_TEMP/inputs/inputs.json" \
             --projects "$PROJECTS" --since "$SINCE" --until "$UNTIL" --commits "$COMMITS" --run-url "$RUN_URL" \
