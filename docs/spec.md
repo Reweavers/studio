@@ -60,7 +60,7 @@ Callers hold only triggers, concurrency, permissions and named secrets. No proje
 
 - **The studio app.** One private GitHub App owned by the organisation acts for every run. Each run mints a 1-hour token narrowed to its task's permissions.
 - **The actor check.** Every task's wiring starts a run only when the event's actor is the human or the **studio app**. An outsider's comment never starts a run, and a run reads one only when the human brings it in.
-- **Models don't post.** In every task a model-free posting step commits, pushes, opens PRs, posts comments and sets labels. The harness step never pushes or posts, so text in a diff or a ticket cannot make a model post. No token given to a model's work carries the Workflows permission, so no model can change CI.
+- **Models don't post.** In every task a model-free posting step commits, pushes, opens PRs, posts comments and sets labels. The harness step never pushes or posts, so text in a diff or a ticket cannot make a model post. No token given to a model's work carries the Workflows permission, so no model can change CI. The posting step trusts nothing a model's job hands on beyond its files: it makes the commit itself (ADR 0008).
 
 | Task | Studio app token |
 | --- | --- |

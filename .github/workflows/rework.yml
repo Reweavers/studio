@@ -32,7 +32,7 @@
 #   labels the PR `ready-for-human` and comments the findings that still
 #   stand, under the hidden `<!-- studio:rework-cap -->` the gate counts.
 #   On `run`, in a clean checkout, it makes the commit anew from the
-#   bundle's files alone, as the studio app with the trailer
+#   bundle's files alone (ADR 0008), as the studio app with the trailer
 #   `Studio-Rework: <n>`, and scripts/rework-guard.sh refuses one that adds
 #   an exception-list line or an exemption, or changes a workflow or a
 #   studio-owned file. If the model fixed the findings, `pnpm check` passed
