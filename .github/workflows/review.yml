@@ -283,7 +283,12 @@ jobs:
         run: |
           bash .studio/scripts/review-gate.sh --event "$EVENT" --actor "$ACTOR" --rerun-by "$RERUN_BY" \
             --human "$HUMAN" --app "$APP" --draft "$DRAFT" --head "$HEAD_SHA" --checks "$CHECKS" --fork "$FORK" \
-            --reports "$RUNNER_TEMP/reported.txt" --diff .review/diff.txt | tee -a "$GITHUB_OUTPUT"
+            --reports "$RUNNER_TEMP/reported.txt" --diff .review/diff.txt | tee "$RUNNER_TEMP/gate.txt"
+          cat "$RUNNER_TEMP/gate.txt" >>"$GITHUB_OUTPUT"
+          # The decision as a notice too: the API returns annotations, so
+          # scripts/wait-for-runs.sh prints it without the log.
+          notice="$(sed -n 's/^decision=//p' "$RUNNER_TEMP/gate.txt"): $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")"
+          echo "::notice title=Review gate::${notice//%/%25}"
 
       # The pin and the instructions from the task definition: the model and
       # effort in its front matter, the instructions after it. Settings come
