@@ -24,7 +24,7 @@ SHA=62be480281d2b5e2c5bb231a15be621afdabd771
 cases=(
   allow_all_green allow_skipped_and_neutral
   api_check_failed run_failed_with_annotations run_failed_only_exit_code
-  allow_comment_run_left_out allow_gate_notices
+  allow_comment_run_left_out allow_gate_notices allow_notice_name_quoted_and_read_failed
 )
 
 # ── The fake gh ────────────────────────────────────────────────────────────
@@ -64,13 +64,15 @@ run() {
     '{databaseId: $id, workflowName: $name, event: $event, status: "completed",
       conclusion: $conclusion, url: "https://github.com/\("'"$REPO"'")/actions/runs/\($id)"}'
 }
-# check ID NAME APP CONCLUSION [ANNOTATIONS]: one check run's JSON. An
-# Actions job's url is under its run; any other app's is the check run's own.
+# check ID NAME APP CONCLUSION [ANNOTATIONS] [RUN]: one check run's JSON. An
+# Actions job's url is under its run, 10 by default; any other app's is the
+# check run's own.
 check() {
   jq -cn --argjson id "$1" --arg name "$2" --arg app "$3" --arg conclusion "$4" --argjson n "${5:-0}" \
+    --argjson run "${6:-10}" \
     '{id: $id, name: $name, app: {slug: $app}, status: "completed", conclusion: $conclusion,
       output: {annotations_count: $n},
-      html_url: (if $app == "github-actions" then "https://github.com/\("'"$REPO"'")/actions/runs/1/job/\($id)"
+      html_url: (if $app == "github-actions" then "https://github.com/\("'"$REPO"'")/actions/runs/\($run)/job/\($id)"
                  else "https://github.com/\("'"$REPO"'")/runs/\($id)" end)}'
 }
 runs() { jq -s '.' >"$FAKE/runs.json"; }
@@ -144,16 +146,30 @@ case_allow_gate_notices() {
 notice     rework / gate  Rework gate: run: automated review failed on abc1234: rework round 4.'
   unexpected='Node 20
 checks / pnpm check
-automated review  '
+automated review  
+could not read'
+}
+
+# A job name with quotes and a jq interpolation stays text; and a notice
+# read that fails is said, whichever job it was.
+case_allow_notice_name_quoted_and_read_failed() {
+  run 10 pr success | runs
+  { check 100 'odd "job" \(1)' github-actions success 1; check 101 'later / job' github-actions success 1; } | checks
+  echo '[{"annotation_level": "notice", "title": "Gate", "message": "skip: fine."}]' >"$FAKE/annotations-100.json"
+  expected='notice     odd "job" \(1)  Gate: skip: fine.
+(could not read the jobs'"'"' notices)'
 }
 
 # A `/review` comment's run belongs to the default branch's latest commit,
-# but it checks a PR: its failure is the PR's, not this commit's.
+# but it checks a PR: its failure and its gate's notice are the PR's, not
+# this commit's.
 case_allow_comment_run_left_out() {
   { run 10 main success push; run 11 comment failure issue_comment; } | runs
-  echo '[]' | jq '{check_runs: .}' >"$FAKE/checks.json"
+  check 110 'review / gate' github-actions success 1 11 | checks
+  echo '[{"annotation_level": "notice", "title": "Review gate", "message": "review: another PR."}]' >"$FAKE/annotations-110.json"
   expected='success    main (push)'
-  unexpected='comment (issue_comment)'
+  unexpected='comment (issue_comment)
+Review gate'
 }
 
 # ── Running the cases ──────────────────────────────────────────────────────
