@@ -34,6 +34,7 @@ Standards are added, changed and retired by the sharpen task's PRs, which the hu
 - [Stream bodies; cap the size of any you read whole](stream-large-bodies.md)
 - [waitUntil only for work after the response](waituntil-for-after-the-response.md)
 - [Bindings, not REST APIs, for Cloudflare services](bindings-not-rest.md)
+- [A Worker test checks each response's status and body](worker-tests-check-the-whole-response.md)
 
 ## TypeScript and linting
 
