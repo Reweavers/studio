@@ -68,19 +68,34 @@ failed_jobs() {
     done
 }
 
-# Each notice of the commit's Actions jobs, as `notice  JOB  TITLE: MESSAGE`.
+# Each notice of the commit's Actions jobs, as `notice  JOB  TITLE: MESSAGE`,
+# for the jobs of the runs kept above: a comment's run is left out here too.
 # Only jobs with annotations are asked for theirs. The API keeps the latest
 # check run of each name, so a re-run's notices replace the first attempt's.
+# A job's name stays out of the jq filter, and is joined with tabs, not
+# @tsv, which would escape its backslashes: names can hold both. Any read
+# that fails fails the whole, so no notice goes missing without a word.
 notices() {
-  local job name
-  gh api "repos/$repo/commits/$sha/check-runs?per_page=100" \
+  local kept list job name url run lines line status=0
+  kept=" $(awk -F'\t' '$6 ~ /\/actions\/runs\// { printf "%s ", $1 }' <<<"$current")"
+  list="$(gh api "repos/$repo/commits/$sha/check-runs?per_page=100" \
     -q '.check_runs | map(select(.app.slug == "github-actions" and (.output.annotations_count // 0) > 0))
-      | sort_by(.id)[] | [.id, .name] | @tsv' |
-    while IFS=$'\t' read -r job name; do
-      gh api "repos/$repo/check-runs/$job/annotations" \
-        -q '.[] | select(.annotation_level == "notice")
-          | "notice     \("'"$name"'")  \(if (.title // "") != "" then .title + ": " else "" end)\(.message | split("\n")[0])"'
-    done
+      | sort_by(.id)[] | [.id, .name, .html_url] | map(tostring) | join("\t")')" || return 1
+  while IFS=$'\t' read -r job name url; do
+    [[ -n "$job" ]] || continue
+    run="$(sed -n 's#.*/actions/runs/\([0-9]*\)/job/.*#\1#p' <<<"$url")"
+    [[ -n "$run" && "$kept" == *" $run "* ]] || continue
+    lines="$(gh api "repos/$repo/check-runs/$job/annotations" \
+      -q '.[] | select(.annotation_level == "notice")
+        | (if (.title // "") != "" then .title + ": " else "" end) + (.message | split("\n")[0])')" || {
+      status=1
+      continue
+    }
+    while IFS= read -r line; do
+      [[ -z "$line" ]] || printf 'notice     %s  %s\n' "$name" "$line"
+    done <<<"$lines"
+  done <<<"$list"
+  return $status
 }
 
 started=$SECONDS
