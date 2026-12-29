@@ -9,7 +9,9 @@
 #    listed too. Every listed path must also exist.
 # 2. The task files point at the studio-owned list instead of copying it: no
 #    tasks/*/task.md names a path from scripts/studio-owned.txt. Naming
-#    studio-owned.txt itself is how they point at it.
+#    studio-owned.txt itself is how they point at it. A path under
+#    `template/` is the template's own copy, which a studio task such as
+#    sharpen reads on purpose, so it doesn't count.
 #
 # The workflows are read with awk, not yq: yq is on the runners but not on a
 # Mac by default, and the blocks are all one shape. A `sparse-checkout:` in
@@ -150,8 +152,10 @@ for task in tasks/*/task.md; do
     [[ -z "$path" ]] && continue
     pattern="$(printf '%s' "$path" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
     # The path as a whole word: after a space, backtick, slash (.studio/X)
-    # or the line's start, and not running on into a longer name.
-    hits="$(grep -nE "(^|[^A-Za-z0-9_.-])$pattern([^A-Za-z0-9_./-]|\\.([^A-Za-z0-9_]|\$)|\$)" "$task" | cut -d: -f1 | paste -sd, - || true)"
+    # or the line's start, and not running on into a longer name. The
+    # template's copy, template/X, is taken out of each line first.
+    hits="$(sed -E "s#template/$pattern##g" "$task" |
+      grep -nE "(^|[^A-Za-z0-9_.-])$pattern([^A-Za-z0-9_./-]|\\.([^A-Za-z0-9_]|\$)|\$)" | cut -d: -f1 | paste -sd, - || true)"
     if [[ -n "$hits" ]]; then
       problems+=("$task:$hits: names $path, a studio-owned file; point at .studio/scripts/studio-owned.txt instead")
     fi

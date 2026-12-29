@@ -59,7 +59,7 @@ cases=(
   refuse_baseline_check_without_dry_run refuse_dry_run_for_unknown_project refuse_commits_not_one_per_proposal refuse_bad_since
   guard_allow_every_place guard_refuse_outside_path guard_refuse_template_ci guard_refuse_undone_later
   guard_refuse_nested_standard guard_refuse_moved_from_outside guard_refuse_merge guard_refuse_orphan
-  guard_refuse_orphan_in_allowed_paths guard_refuse_not_on_main guard_refuse_count
+  guard_refuse_orphan_in_allowed_paths guard_refuse_not_on_main
 )
 
 HUMAN='yarrow'
@@ -528,7 +528,7 @@ run_post_case() {
 
 # ── Guard cases ────────────────────────────────────────────────────────────
 # Each starts from a studio repo at main and adds the model's commits with
-# these helpers; the harness counted $commits of them.
+# these helpers.
 
 studio="$work/studio"
 
@@ -546,7 +546,6 @@ case_guard_allow_every_place() {
   change tasks/review/task.md
   change template/scripts/check.sh
   change scripts/template-faults.sh
-  commits=4
 }
 case_guard_refuse_outside_path() { change AGENTS.md; expected='AGENTS.md: outside'; }
 case_guard_refuse_template_ci() {
@@ -557,7 +556,7 @@ case_guard_refuse_template_ci() {
 case_guard_refuse_undone_later() {
   change AGENTS.md
   change AGENTS.md main
-  commits=2 expected='AGENTS.md: outside'
+  expected='AGENTS.md: outside'
 }
 case_guard_refuse_nested_standard() { change standards/deep/rule.md; expected='standards/deep/rule.md: outside'; }
 # A rename also deletes: the path it leaves counts.
@@ -573,7 +572,7 @@ case_guard_refuse_merge() {
   in_studio checkout -q -
   change standards/decode-json.md
   in_studio merge -q --no-ff -m merge side
-  commits=3 expected='has 2 parents'
+  expected='has 2 parents'
 }
 # An orphan holds a whole tree, and the post job would remake it on main.
 case_guard_refuse_orphan() {
@@ -593,7 +592,6 @@ case_guard_refuse_not_on_main() {
   change standards/decode-json.md
   expected="aren't on top of main"
 }
-case_guard_refuse_count() { change standards/decode-json.md; commits=2 expected='1 commits on top of main, not 2'; }
 
 run_guard_case() {
   local name="$1" status=0 output
@@ -604,7 +602,7 @@ run_guard_case() {
   change AGENTS.md main
   git -C "$studio" branch base
   "case_$name"
-  output="$(cd "$studio" && bash "$guard_script" --base base --head HEAD --commits "$commits" 2>&1)" || status=$?
+  output="$(cd "$studio" && bash "$guard_script" --base base --head HEAD 2>&1)" || status=$?
   if [[ "$name" == guard_refuse_* ]]; then
     if ((status != 1)); then
       echo "WRONG  $name: exit $status, not 1, on commits it must refuse:"; indent <<<"$output"; return 1

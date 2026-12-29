@@ -13,4 +13,5 @@ A job in which a model ran code hands on nothing the posting job trusts beyond t
 - The model's own commit message is lost: the implementer's commit takes the ticket's title, a rework commit a fixed message with its round. What the model wants to say goes in its outcome file, which the posting scripts read and refuse when malformed.
 - One commit per run. A model that wants history can't have it.
 - A step output written after the model started, such as whether `pnpm check` passed, is a claim too. It chooses wording and whether a PR opens as a draft, never what is pushed, where, or as whom; required checks run again on the PR. Outputs of steps that finished before the model started, such as the implementer's base commit, are the workflow's own.
-- A new model-touched job, such as sharpen's when its workflow is built, hands on files or an outcome file and follows this.
+- A new model-touched job hands on files or an outcome file and follows this.
+- Sharpen follows it with one commit per proposal, not one per run, so the human can drop a proposal by dropping its commit. Its posting job counts the commits from the bundle itself, checks they are a straight line on its base, and remakes each from its tree alone, as the studio app, with its proposal's title from the outcome file. Added by the agent rebasing #77 on 2026-12-29.

@@ -20,10 +20,11 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/studio-lint-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 cases=(
-  allow_helper_by_directory allow_task_points_at_list
+  allow_helper_by_directory allow_task_points_at_list allow_task_names_template_copy
   fault_helper_left_out fault_list_left_out fault_helpers_helper_left_out
   fault_cd_pwd_neighbour_left_out fault_listed_path_missing fault_inline_sparse
   fault_task_names_owned fault_task_names_owned_under_studio
+  fault_task_names_owned_beside_template
 )
 
 # Drops the lines matching a pattern from a file.
@@ -96,6 +97,15 @@ YML
 }
 fault_task_names_owned() {
   printf '%s\n' '- Never change `scripts/check.sh`.' >>tasks/implementer/task.md
+  expected=("tasks/implementer/task.md:" "names scripts/check.sh, a studio-owned file")
+}
+# The template's copy is the source, which a studio task reads on purpose.
+allow_task_names_template_copy() {
+  printf '%s\n' '- Read `template/scripts/check.sh` and `template/.oxlintrc.json`.' >>tasks/implementer/task.md
+}
+# The template's copy taken out, the project's copy on the same line still counts.
+fault_task_names_owned_beside_template() {
+  printf '%s\n' '- Compare `template/scripts/check.sh` with `scripts/check.sh`.' >>tasks/implementer/task.md
   expected=("tasks/implementer/task.md:" "names scripts/check.sh, a studio-owned file")
 }
 fault_task_names_owned_under_studio() {
