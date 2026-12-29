@@ -9,8 +9,21 @@ const StoredVisits = Schema.FiniteFromString.pipe(
   Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
 )
 
+// A read or a write of the count rejected: the store didn't answer.
+class VisitsStoreFailed extends Schema.TaggedError<VisitsStoreFailed>()(
+  'VisitsStoreFailed',
+  { cause: Schema.Defect() },
+) {}
+
+// The binding's calls can reject, so they go through tryPromise.
+const visitsStore = <A>(evaluate: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: evaluate,
+    catch: cause => new VisitsStoreFailed({ cause }),
+  })
+
 const countVisit = Effect.fn('countVisit')(function* (env: WebsiteEnv) {
-  const stored = yield* Effect.promise(() => env.VISITS.get(VISITS_KEY))
+  const stored = yield* visitsStore(() => env.VISITS.get(VISITS_KEY))
   const visits = yield* Schema.decodeUnknownEffect(StoredVisits)(
     stored ?? '0',
   ).pipe(
@@ -21,7 +34,7 @@ const countVisit = Effect.fn('countVisit')(function* (env: WebsiteEnv) {
     ),
   )
   const next = visits + 1
-  yield* Effect.promise(() => env.VISITS.put(VISITS_KEY, String(next)))
+  yield* visitsStore(() => env.VISITS.put(VISITS_KEY, String(next)))
   return next
 })
 
@@ -38,7 +51,23 @@ export default {
     }
 
     if (url.pathname === '/api/visits') {
-      return Response.json({ visits: await Effect.runPromise(countVisit(env)) })
+      return Effect.runPromise(
+        countVisit(env).pipe(
+          Effect.map(visits => Response.json({ visits })),
+          Effect.catchTag('VisitsStoreFailed', error =>
+            Effect.logError('The visits store failed', {
+              cause: error.cause,
+            }).pipe(
+              Effect.as(
+                Response.json(
+                  { error: 'The visit count is unavailable' },
+                  { status: 503 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
     }
 
     return env.ASSETS.fetch(request)
