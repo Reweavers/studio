@@ -26,7 +26,7 @@ Done when the user has merged it.
 One fault at a time:
 
 1. Create the scratch ticket (keyed title, if any) and label it `ready-for-agent`.
-2. Follow each commit's runs with `scripts/wait-for-runs.sh Reweavers/scratch COMMIT` in the background, and read the gate's decision and reason from its job log.
+2. Follow each commit's runs with `scripts/wait-for-runs.sh Reweavers/scratch COMMIT` in the background: it prints each gate's decision and reason as a notice under the gate's job.
 3. A fault that needs the human, such as a human push stopping rework, is a commit pushed to the agent PR's branch with the user's own `gh` login, after asking.
 4. Close the agent PR unmerged, with a comment naming the ticket and the fault it showed, then close the ticket as "not planned" with a comment. The implementer takes no new ticket while an agent PR is open, so this comes before the next fault.
 

@@ -24,7 +24,7 @@ SHA=62be480281d2b5e2c5bb231a15be621afdabd771
 cases=(
   allow_all_green allow_skipped_and_neutral
   api_check_failed run_failed_with_annotations run_failed_only_exit_code
-  allow_comment_run_left_out
+  allow_comment_run_left_out allow_gate_notices
 )
 
 # ── The fake gh ────────────────────────────────────────────────────────────
@@ -64,11 +64,12 @@ run() {
     '{databaseId: $id, workflowName: $name, event: $event, status: "completed",
       conclusion: $conclusion, url: "https://github.com/\("'"$REPO"'")/actions/runs/\($id)"}'
 }
-# check ID NAME APP CONCLUSION: one check run's JSON. An Actions job's url is
-# under its run; any other app's is the check run's own.
+# check ID NAME APP CONCLUSION [ANNOTATIONS]: one check run's JSON. An
+# Actions job's url is under its run; any other app's is the check run's own.
 check() {
-  jq -cn --argjson id "$1" --arg name "$2" --arg app "$3" --arg conclusion "$4" \
+  jq -cn --argjson id "$1" --arg name "$2" --arg app "$3" --arg conclusion "$4" --argjson n "${5:-0}" \
     '{id: $id, name: $name, app: {slug: $app}, status: "completed", conclusion: $conclusion,
+      output: {annotations_count: $n},
       html_url: (if $app == "github-actions" then "https://github.com/\("'"$REPO"'")/actions/runs/1/job/\($id)"
                  else "https://github.com/\("'"$REPO"'")/runs/\($id)" end)}'
 }
@@ -129,6 +130,21 @@ case_run_failed_only_exit_code() {
   annotations 200 'Process completed with exit code 1.'
   expected='    checks / pnpm check:
       Process completed with exit code 1.'
+}
+
+# Each gate's decision, written as a notice, shows under its job; a job
+# whose only annotations are warnings or failures adds no notice line.
+case_allow_gate_notices() {
+  run 10 pr success | runs
+  { check 100 'rework / gate' github-actions success 1; check 101 'checks / pnpm check' github-actions success 1
+    check 102 'review / post' github-actions success; check 103 'automated review' reweavers-studio success 1; } | checks
+  echo '[{"annotation_level": "notice", "title": "Rework gate", "message": "run: automated review failed on abc1234: rework round 4."}]' >"$FAKE/annotations-100.json"
+  echo '[{"annotation_level": "warning", "title": "", "message": "Node 20 is deprecated."}]' >"$FAKE/annotations-101.json"
+  expected='success    pr (pull_request)
+notice     rework / gate  Rework gate: run: automated review failed on abc1234: rework round 4.'
+  unexpected='Node 20
+checks / pnpm check
+automated review  '
 }
 
 # A `/review` comment's run belongs to the default branch's latest commit,

@@ -171,6 +171,10 @@ jobs:
           fi
           cat "$RUNNER_TEMP/gate.txt" >>"$GITHUB_OUTPUT"
           echo "**Rework:** $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")" >>"$GITHUB_STEP_SUMMARY"
+          # The decision as a notice too: the API returns annotations, so
+          # scripts/wait-for-runs.sh prints it without the log.
+          notice="$(sed -n 's/^decision=//p' "$RUNNER_TEMP/gate.txt"): $(sed -n 's/^reason=//p' "$RUNNER_TEMP/gate.txt")"
+          echo "::notice title=Rework gate::${notice//%/%25}"
 
       - if: ${{ steps.gate.outputs.decision == 'run' || steps.gate.outputs.decision == 'hand-over' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

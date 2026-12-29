@@ -4,6 +4,8 @@
 # run's conclusion and exits 0 if all succeeded (or were skipped), 1 if any
 # didn't, 2 on timeout. Under a failed run it prints its failed jobs' error
 # annotations: the ##[error] lines, so the cause shows without the log.
+# Then it prints every job's notices, such as the decision each studio gate
+# writes, under the job's name.
 #
 # It reads workflow runs, not their jobs' check runs: GitHub can leave a
 # finished job's check run "in progress" for good, which hangs
@@ -66,6 +68,21 @@ failed_jobs() {
     done
 }
 
+# Each notice of the commit's Actions jobs, as `notice  JOB  TITLE: MESSAGE`.
+# Only jobs with annotations are asked for theirs. The API keeps the latest
+# check run of each name, so a re-run's notices replace the first attempt's.
+notices() {
+  local job name
+  gh api "repos/$repo/commits/$sha/check-runs?per_page=100" \
+    -q '.check_runs | map(select(.app.slug == "github-actions" and (.output.annotations_count // 0) > 0))
+      | sort_by(.id)[] | [.id, .name] | @tsv' |
+    while IFS=$'\t' read -r job name; do
+      gh api "repos/$repo/check-runs/$job/annotations" \
+        -q '.[] | select(.annotation_level == "notice")
+          | "notice     \("'"$name"'")  \(if (.title // "") != "" then .title + ": " else "" end)\(.message | split("\n")[0])"'
+    done
+}
+
 started=$SECONDS
 previous=""
 while true; do
@@ -108,4 +125,5 @@ while IFS=$'\t' read -r id _ conclusion name event url; do
       ;;
   esac
 done <<<"$current"
+notices || echo "(could not read the jobs' notices)"
 exit $failed
