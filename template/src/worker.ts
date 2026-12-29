@@ -15,15 +15,12 @@ class VisitsStoreFailed extends Schema.TaggedError<VisitsStoreFailed>()(
   { cause: Schema.Defect() },
 ) {}
 
-// The binding's calls can reject, so they go through tryPromise.
-const visitsStore = <A>(evaluate: () => Promise<A>) =>
-  Effect.tryPromise({
-    try: evaluate,
+const countVisit = Effect.fn('countVisit')(function* (env: WebsiteEnv) {
+  // The binding's calls can reject, so they go through tryPromise.
+  const stored = yield* Effect.tryPromise({
+    try: () => env.VISITS.get(VISITS_KEY),
     catch: cause => new VisitsStoreFailed({ cause }),
   })
-
-const countVisit = Effect.fn('countVisit')(function* (env: WebsiteEnv) {
-  const stored = yield* visitsStore(() => env.VISITS.get(VISITS_KEY))
   const visits = yield* Schema.decodeUnknownEffect(StoredVisits)(
     stored ?? '0',
   ).pipe(
@@ -34,7 +31,10 @@ const countVisit = Effect.fn('countVisit')(function* (env: WebsiteEnv) {
     ),
   )
   const next = visits + 1
-  yield* visitsStore(() => env.VISITS.put(VISITS_KEY, String(next)))
+  yield* Effect.tryPromise({
+    try: () => env.VISITS.put(VISITS_KEY, String(next)),
+    catch: cause => new VisitsStoreFailed({ cause }),
+  })
   return next
 })
 
