@@ -20,7 +20,7 @@ Assembled 2026-11-20 from the resolved tickets of the *Software studio setup* ma
 
 What fills the rest:
 
-- **Harness and model.** Every task with a model runs Claude Code through the Claude Code GitHub Action in automation mode, on Opus 5.5 at medium effort, pinned in each **task definition**.
+- **Harness and model.** Every task with a model runs Claude Code through the Claude Code GitHub Action in automation mode, on Opus 5.6 at medium effort, pinned in each **task definition**.
 - **Billing.** Runs draw on the Claude Max subscription through a one-year `CLAUDE_CODE_OAUTH_TOKEN`. There is no billing fallback: a run that hits the subscription limit fails. Usage credits and the retry watchdog stay off.
 - **Hosting.** Two Cloudflare accounts shared by every project: the **preview account** on Workers Free and the **production account** on Workers Paid. Alchemy v2 deploys a stage per PR (`pr-<n>`) and `prod` from `main`, with one state store per account.
 - **Swap.** Nothing is prepared for one. A **swap** is done by the human, one task at a time, through a PR that rewrites the task definition and the step that calls the harness.
