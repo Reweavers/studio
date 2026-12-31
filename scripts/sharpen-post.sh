@@ -74,12 +74,13 @@ defs='
     "standard-retirement": "Standard retired", "review-task": "Review task",
     "baseline-check": "New baseline check"};
   def kind: labels[.];
-  # The workflow names the kind, so a title that begins by naming one, as
-  # "Standard:" or a label, loses it; a title that is nothing else keeps it.
-  def title: oneline as $t
-    | ($t | sub("^((new )?standards?( changed| change| retired| retirement)?|review task|(new )?baseline check)\\s*:\\s*"; ""; "i")) as $rest
+  # The workflow names the kind, so a title that begins by naming it, as
+  # "Standard:" or its own label, loses that; the label of another kind stays, to
+  # show a proposal that may have the wrong kind; a title of nothing else stays.
+  def title($label): oneline as $t
+    | ($t | sub("^(standards?|\($label))\\s*:\\s*"; ""; "i")) as $rest
     | if $rest == "" then $t else $rest end;
-  def heading: "\(.kind | kind): \(.title | title)";
+  def heading: (.kind | kind) as $label | "\($label): \(.title | title($label))";
 '
 
 problems="$(jq -r --slurpfile inputs "$inputs" --argjson projects "$projects_json" --argjson commits "$commits" "$defs"'
