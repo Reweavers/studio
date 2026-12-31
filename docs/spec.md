@@ -54,7 +54,7 @@ Its own PRs get `actionlint`, the PR branch's checks workflow run against `templ
 | Alchemy stack, `AGENTS.md`, the "User report" issue form, the app | Project | By hand |
 | Stamp file | Studio | Records the studio commit the project follows |
 
-Callers hold only triggers, concurrency, permissions and named secrets. No project caller carries a `schedule`. Concurrency lives only in callers, and every concurrency group's name carries the repo name. Caller job names are a contract: a required check is named `<caller job> / <studio job>`, and the project's ruleset matches those strings.
+Callers hold triggers, concurrency, permissions, named secrets, and job conditions that decide which job an event starts, such as `pr.yml` sending a closing PR to `destroy` alone. A condition on who may start a run is only a first filter: the reusable workflow's first job and its script check it again, so the caller's copy is never the only check. No project caller carries a `schedule`. Concurrency lives only in callers, and every concurrency group's name carries the repo name. Caller job names are a contract: a required check is named `<caller job> / <studio job>`, and the project's ruleset matches those strings.
 
 ### Identity and who can start a run
 
