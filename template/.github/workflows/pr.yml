@@ -1,8 +1,11 @@
 # Studio-owned: written by the studio, updated by its upgrade PRs. Change it
 # in the studio repo's `template/`, never here.
 #
-# Callers hold only triggers, concurrency, permissions and named secrets. The
-# job names `checks` and `preview` are a contract: the ruleset requires
+# Callers hold triggers, concurrency, permissions, named secrets, and job
+# conditions that decide which job an event starts. A condition on who may
+# start a run is only a first filter: the reusable workflow checks it again.
+#
+# The job names `checks` and `preview` are a contract: the ruleset requires
 # `checks / pnpm check` and `preview / deploy and test`. The `review` job sets
 # the check run `automated review`, which is not required. The `rework` job
 # runs only on an agent PR whose review failed.
@@ -49,14 +52,13 @@ jobs:
 
   # Rework, after a failed review of an agent PR: the studio app's, on a
   # `studio/` branch. `automated review` is a check run the review posts, not
-  # a job result, so rework.yml's gate reads whether it failed, and checks
-  # the rest: STUDIO_PAUSED, never
-  # an adoption or upgrade PR, no `ready-for-human`, no push by the human,
-  # and the cap of 3 rounds. It rides this run's per-PR group, so its own
-  # push, which starts the next round's checks and review, ends it. The
-  # OAuth token and the studio app's key only. Its own token reads the PR,
-  # its checks and the ticket it closes; the studio app's token, minted
-  # inside, pushes and posts.
+  # a job result, so rework.yml's gate reads whether it failed, and checks the
+  # rest: STUDIO_PAUSED, never an adoption or upgrade PR, no
+  # `ready-for-human`, no push by the human, and the cap of 3 rounds. It rides
+  # this run's per-PR group, so its own push, which starts the next round's
+  # checks and review, ends it. The OAuth token and the studio app's key only.
+  # Its own token reads the PR, its checks and the ticket it closes; the
+  # studio app's token, minted inside, pushes and posts.
   rework:
     needs: review
     if: >-

@@ -1,7 +1,9 @@
 # Studio-owned: written by the studio, updated by its upgrade PRs. Change it
 # in the studio repo's `template/`, never here.
 #
-# Callers hold only triggers, concurrency, permissions and named secrets.
+# Callers hold triggers, concurrency, permissions, named secrets, and job
+# conditions that decide which job an event starts. A condition on who may
+# start a run is only a first filter: the reusable workflow checks it again.
 #
 # The implementer starts when the human applies `ready-for-agent` to an
 # issue, when an agent PR (the studio app's) merges or closes and frees a
