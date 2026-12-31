@@ -53,7 +53,7 @@ cases=(
   inputs_empty_review_ignored inputs_pending_review_ignored inputs_outsider_review_ignored
   inputs_every_project_numbered_in_time_order
   post_covered_until_first post_says_what_it_covers post_maps_inputs_to_proposals post_lists_declined post_dry_run_per_project
-  post_commit_messages post_kind_named_once post_title_only_a_kind_kept post_nothing_proposed post_mention_defused post_marker_defused post_issue_link_defused
+  post_commit_messages post_kind_named_once post_other_kind_kept post_title_only_a_kind_kept post_nothing_proposed post_mention_defused post_marker_defused post_issue_link_defused
   refuse_not_json refuse_unknown_kind refuse_empty_title refuse_proposal_from_no_input refuse_unknown_input
   refuse_input_left_out refuse_input_proposed_and_declined refuse_declined_without_why
   refuse_baseline_check_without_dry_run refuse_dry_run_for_unknown_project refuse_commits_not_one_per_proposal refuse_bad_since
@@ -454,6 +454,11 @@ case_post_kind_named_once() {
   expected='1. **New standard: Decode JSON with a schema**' unexpected='Standard: Decode'
   expected_messages='New standard: Decode JSON with a schema
 Standard changed: Fallbacks name their reason'
+}
+# Another kind's label stays: the proposal may have the wrong kind.
+case_post_other_kind_kept() {
+  outcome '.proposals[0].title = "Review task: Decode JSON with a schema"'
+  expected_messages='New standard: Review task: Decode JSON with a schema'
 }
 case_post_title_only_a_kind_kept() {
   outcome '.proposals[0].title = "Standard:"'
