@@ -74,6 +74,12 @@ defs='
     "standard-retirement": "Standard retired", "review-task": "Review task",
     "baseline-check": "New baseline check"};
   def kind: labels[.];
+  # The workflow names the kind, so a title that begins by naming one, as
+  # "Standard:" or a label, loses it; a title that is nothing else keeps it.
+  def title: oneline as $t
+    | ($t | sub("^((new )?standards?( changed| change| retired| retirement)?|review task|(new )?baseline check)\\s*:\\s*"; ""; "i")) as $rest
+    | if $rest == "" then $t else $rest end;
+  def heading: "\(.kind | kind): \(.title | title)";
 '
 
 problems="$(jq -r --slurpfile inputs "$inputs" --argjson projects "$projects_json" --argjson commits "$commits" "$defs"'
@@ -128,7 +134,7 @@ jq -r --slurpfile inputs "$inputs" --arg since "$since" --arg until "$until" --a
   (if (.proposals | length) > 0 then
      "", "### Proposals", "",
      (.proposals[] |
-       "1. **\(.kind | kind): \(.title | oneline)**",
+       "1. **\(heading)**",
        (.why | indented),
        "",
        "   From: \(.inputs | map(link) | join("; "))",
@@ -146,7 +152,7 @@ jq -r --slurpfile inputs "$inputs" --arg since "$since" --arg until "$until" --a
 ' "$outcome" >"$body"
 
 jq -r "$defs"'
-  .proposals[] | "\(.kind | kind): \(.title | oneline)"
+  .proposals[] | heading
 ' "$outcome" >"$messages"
 
 echo "proposals=$(jq '.proposals | length' "$outcome")"

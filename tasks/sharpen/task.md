@@ -45,7 +45,7 @@ When no input calls for a proposal, make no commit: decline every input.
 Answer with the structured output alone:
 
 - **summary**: two or three sentences on what this run proposes, and why, for the PR description.
-- **proposals**: one per commit, in commit order. Each has its **kind**, a **title** of one line, **why**, a short paragraph on what it changes and what it would have caught, the **inputs** it comes from by id, such as `I3`, and **dry_runs**: for a `baseline-check`, one per project, its **project** name and its **result** in one line; for every other kind, empty.
+- **proposals**: one per commit, in commit order. Each has its **kind**, a **title** of one line that says what the proposal says, without naming its kind: the model-free step puts the kind before it, as "New standard: Decode JSON with a schema", **why**, a short paragraph on what it changes and what it would have caught, the **inputs** it comes from by id, such as `I3`, and **dry_runs**: for a `baseline-check`, one per project, its **project** name and its **result** in one line; for every other kind, empty.
 - **declined**: the inputs no proposal comes from, each with **why** it calls for none. Inputs declined for one reason share an entry.
 
 Every input is either in a proposal's **inputs** or in **declined**, never both.

@@ -53,7 +53,7 @@ cases=(
   inputs_empty_review_ignored inputs_pending_review_ignored inputs_outsider_review_ignored
   inputs_every_project_numbered_in_time_order
   post_covered_until_first post_says_what_it_covers post_maps_inputs_to_proposals post_lists_declined post_dry_run_per_project
-  post_commit_messages post_nothing_proposed post_mention_defused post_marker_defused post_issue_link_defused
+  post_commit_messages post_kind_named_once post_title_only_a_kind_kept post_nothing_proposed post_mention_defused post_marker_defused post_issue_link_defused
   refuse_not_json refuse_unknown_kind refuse_empty_title refuse_proposal_from_no_input refuse_unknown_input
   refuse_input_left_out refuse_input_proposed_and_declined refuse_declined_without_why
   refuse_baseline_check_without_dry_run refuse_dry_run_for_unknown_project refuse_commits_not_one_per_proposal refuse_bad_since
@@ -443,6 +443,21 @@ case_post_commit_messages() {
   commits=2
   expected_messages='New standard: Decode JSON with a schema
 Review task: Review reads the ticket first'
+}
+# The workflow names the kind: a title that begins by naming one loses it,
+# in the body and the messages; one that names nothing else keeps it.
+case_post_kind_named_once() {
+  outcome '.proposals[0].title = "Standard: Decode JSON with a schema"
+    | .proposals += [{kind: "standard-change", title: "standard changed:Fallbacks name their reason", why: "w", inputs: ["I2"], dry_runs: []}]
+    | .declined = []'
+  commits=2
+  expected='1. **New standard: Decode JSON with a schema**' unexpected='Standard: Decode'
+  expected_messages='New standard: Decode JSON with a schema
+Standard changed: Fallbacks name their reason'
+}
+case_post_title_only_a_kind_kept() {
+  outcome '.proposals[0].title = "Standard:"'
+  expected_messages='New standard: Standard:'
 }
 # Every input declined: no commit, so no PR, and "covered until" stays.
 case_post_nothing_proposed() {
