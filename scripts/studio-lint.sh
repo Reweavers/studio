@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Two mechanical checks on the studio's own files.
+# Three mechanical checks on the studio's own files.
 #
 # 1. A sparse checkout carries what its scripts need. A workflow that checks
 #    out studio scripts with `sparse-checkout: |` gets only the paths it
@@ -12,6 +12,9 @@
 #    studio-owned.txt itself is how they point at it. A path under
 #    `template/` is the template's own copy, which a studio task such as
 #    sharpen reads on purpose, so it doesn't count.
+# 3. The template's Node and pnpm versions agree: template/mise.toml, which
+#    installs them, pins exactly what package.json's `engines` and
+#    `packageManager` ask for, and .node-version while it is there.
 #
 # The workflows are read with awk, not yq: yq is on the runners but not on a
 # Mac by default, and the blocks are all one shape. A `sparse-checkout:` in
@@ -162,8 +165,31 @@ for task in tasks/*/task.md; do
   done <<<"$owned"
 done
 
+# ── 3. The template's tool versions ────────────────────────────────────────
+
+# mise_pin TOOL: the version template/mise.toml pins, or nothing.
+mise_pin() { sed -n "s/^$1 = \"\([^\"]*\)\".*/\1/p" template/mise.toml; }
+
+# agrees TOOL PLACE VERSION: a problem unless PLACE's version is mise's pin.
+agrees() {
+  local pin
+  pin="$(mise_pin "$1")"
+  [[ "$3" == "$pin" ]] ||
+    problems+=("template/mise.toml: pins $1 at '$pin', but $2 says '$3'")
+}
+
+for tool in node pnpm; do
+  [[ "$(mise_pin "$tool")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    problems+=("template/mise.toml: has no exact '$tool = \"1.2.3\"' line")
+  agrees "$tool" "package.json's engines" "$(jq -r --arg tool "$tool" '.engines[$tool] // ""' template/package.json)"
+done
+agrees pnpm "package.json's packageManager" "$(jq -r '.packageManager // "" | sub("^pnpm@"; "")' template/package.json)"
+if [[ -f template/.node-version ]]; then
+  agrees node .node-version "$(<template/.node-version)"
+fi
+
 if ((${#problems[@]} > 0)); then
   printf '%s\n' "${problems[@]}" >&2
   exit 1
 fi
-echo "studio-lint: sparse checkouts carry their scripts' files, and no task copies the studio-owned list"
+echo "studio-lint: sparse checkouts carry their scripts' files, no task copies the studio-owned list, and the template's tool versions agree"

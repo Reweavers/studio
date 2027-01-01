@@ -29,11 +29,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The studio's workflows and the template's callers. shellcheck, which
-      # the runner image carries, lints each `run:` script too.
-      - run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
-          ./actionlint -color .github/workflows/*.yml template/.github/workflows/*.yml
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          version: 2026.12.21
+          install_args: aqua:rhysd/actionlint shellcheck
+          cache: false
+
+      # The studio's workflows and the template's callers. actionlint runs
+      # shellcheck on each `run:` script too.
+      - run: actionlint -color .github/workflows/*.yml template/.github/workflows/*.yml
 
   # The standards index against the files in standards/, and proof that the
   # check catches each kind of drift.
@@ -48,8 +52,8 @@ jobs:
       - run: scripts/standards-faults.sh
 
   # Each sparse checkout lists the helpers and neighbour files its scripts
-  # read, and no task file copies the studio-owned list; and proof that the
-  # check catches each fault.
+  # read, no task file copies the studio-owned list, and the template's Node
+  # and pnpm versions agree; and proof that the check catches each fault.
   studio-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
