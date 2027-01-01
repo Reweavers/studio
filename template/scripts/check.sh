@@ -33,6 +33,10 @@ trap 'rm -rf "$alchemy_home" "$output"' EXIT
 # unquoted so the files print on one line.
 worker_no_stray_tests='strays="$(find test -name "*.test.ts" ! -path test/worker.test.ts | sort)"; if [[ -n "$strays" ]]; then echo "The Worker test is test/worker.test.ts alone, so these would not run:" $strays "- call their tests from test/worker.project.ts."; exit 1; fi'
 
+# The lint gate's unix lines leave out each rule's help, such as where a
+# restricted call should go, so on a failure it prints Oxlint's full report
+# too, to stderr, which the files parser doesn't read.
+#
 # name | files | command. `files` names the parser that reads, from the
 # command's output, the files a per-file gate fails on; a whole-project gate
 # has none. Warnings fail every gate that can emit them.
@@ -45,7 +49,7 @@ checks=(
   "install||pnpm install --frozen-lockfile"
   "format|paths|pnpm exec oxfmt --list-different"
   "types|tsc|pnpm exec tsc --noEmit --pretty false"
-  "lint|unix|pnpm exec oxlint --deny-warnings --format unix ."
+  "lint|unix|pnpm exec oxlint --deny-warnings --format unix . || { status=\$?; pnpm exec oxlint --deny-warnings . >&2; exit \$status; }"
   "effect|unix|pnpm exec effect-tsgo patch --no-typescript --oxlint >&2 && pnpm exec oxlint --config .oxlintrc.effect.json --deny-warnings --format unix ."
   "unit||pnpm exec vitest run --coverage --coverage.reporter=text --coverage.reporter=json-summary --coverage.reporter=html --coverage.reporter=lcovonly"
   "worker||$worker_no_stray_tests; env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_API_KEY -u CLOUDFLARE_EMAIL -u CLOUDFLARE_ACCOUNT_ID ALCHEMY_HOME='$alchemy_home' ALCHEMY_DEV=1 pnpm exec vitest run --config vitest.worker.config.ts --reporter=verbose"
