@@ -19,6 +19,14 @@
       "error",
       { "assertionStyle": "never" }
     ],
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "Effect",
+        "property": "promise",
+        "message": "A Promise that can reject goes in Effect.tryPromise (the studio's standard). One that never rejects: disable this line with its reason."
+      }
+    ],
     "sort-imports": [
       "error",
       { "ignoreDeclarationSort": true, "ignoreCase": false }

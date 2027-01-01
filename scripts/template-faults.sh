@@ -20,7 +20,7 @@ studio_root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/template-faults.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-faults=(install format types lint lint_correctness effect unit worker worker_remote
+faults=(install format types lint lint_correctness lint_effect_promise effect unit worker worker_remote
   worker_stray_test worker_no_project_tests
   format_listed types_listed lint_listed lint_listed_other effect_listed unit_exempt
   unit_own_reporters)
@@ -54,6 +54,11 @@ fault_lint_correctness() {
   # A debugger statement, which Oxlint's correctness category forbids. Fails
   # if that category is switched off again in .oxlintrc.json.
   printf "\nexport function pause(): void {\n  debugger\n}\n" >>src/worker.ts
+}
+fault_lint_effect_promise() {
+  # A fetch in Effect.promise, which turns its rejection into a defect: the
+  # Effect.tryPromise standard, enforced by no-restricted-properties.
+  printf "\nexport const page = Effect.promise(() => fetch('https://example.com'))\n" >>src/worker.ts
 }
 fault_effect() {
   # A floating Effect: built and never run. The generator yields once, so
@@ -133,6 +138,7 @@ expected_files_unit_own_reporters="$coverage_files"
 
 # Text the log must contain, for faults whose gate could fail for other reasons.
 # Alchemy names the resource that needs the cloud, with CI set or not.
+expected_text_lint_effect_promise='Effect.promise'
 expected_text_worker_remote='These resources require Cloudflare credentials'
 
 reset() {
