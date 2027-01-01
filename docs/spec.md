@@ -279,7 +279,7 @@ The pinned set is upgraded as one PR, majors included. The studio leads: the stu
 
 1. **Trigger.** A weekly clock in the studio repo, or a dispatch by hand. Respects `STUDIO_PAUSED`. The weekly run skips while the previous studio upgrade PR is open.
 2. **What it does.**
-   - **Bump.** A model-free step runs `pnpm update --latest -r` in `template/` and takes the newest pnpm and Node LTS. The template's `minimumReleaseAge` of 3 days applies to everything, apart from any exact-version exception the human has allowed (see "Release-age exceptions" below).
+   - **Bump.** A model-free step runs `pnpm update --latest -r` in `template/` and takes the newest pnpm and Node LTS, in `mise.toml` and `package.json`. The template's `minimumReleaseAge` of 3 days applies to everything, apart from any exact-version exception the human has allowed (see "Release-age exceptions" below).
    - **Checks.** It runs the checks against `template/`. If they pass, no model runs.
    - **Harness step, only on failure.** It reads the bumped packages' release notes and fixes the breakage without changing behaviour. It may edit a baseline check config where a bump forces it.
    - **Posting step.** Model-free. It pushes `studio/upgrade` and opens one PR with a from-to table, a `pnpm audit` summary and each hold. If the checks still fail, the PR is a draft labelled `ready-for-human`.
