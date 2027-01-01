@@ -1,0 +1,11 @@
+# The tools the studio's scripts use, for a local checkout: `mise install`.
+# CI runs the scripts on its runner's own bash, jq and gh, here and in the
+# projects, so these three are the versions ubuntu-latest carries, as near as
+# mise has them. pr.yml installs actionlint, and the shellcheck it runs on
+# each `run:` script, from here. Node and pnpm are in template/mise.toml.
+[tools]
+"aqua:rhysd/actionlint" = "1.7.12"
+"conda:bash" = "5.3"
+gh = "2.108.0"
+jq = "1.8.1"
+shellcheck = "0.11.0"

@@ -14,6 +14,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/ag
 
 ## The studio
 
+- Set up a machine: install [mise](https://mise.jdx.dev) and activate it in your shell, then run `mise install` in `template/`, which installs the root `mise.toml`'s tools too. Where mise isn't active, as in an agent's shell, prefix a command with `mise exec --`, from `template/` when it needs Node or pnpm. Why, and the order the workflows move to it: ADR 0009.
 - The design is `docs/spec.md`; each ticket links the sections it builds on.
 - Deliberate faults a ticket lists are shown live on `Reweavers/scratch`: see `docs/agents/live-faults.md`.
 - Changing `template/`: run `scripts/template-faults.sh`. A new or changed gate in `template/scripts/check.sh` gets a `fault_<gate>` there.

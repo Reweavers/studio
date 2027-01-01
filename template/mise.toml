@@ -1,0 +1,4 @@
+# Node and pnpm, at the versions package.json's `engines` names: `mise install`.
+[tools]
+node = "26.11.1"
+pnpm = "12.11.2"
