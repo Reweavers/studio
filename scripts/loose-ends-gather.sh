@@ -51,7 +51,7 @@ eight_days_ago="$(jq -rn 'now - 8 * 86400 | todate[0:10]')"
 
 # What a project follows, as template/ paths: the studio-owned files and the
 # pinned set.
-owned=(template/package.json template/pnpm-lock.yaml template/pnpm-workspace.yaml template/.node-version)
+owned=(template/package.json template/pnpm-lock.yaml template/pnpm-workspace.yaml template/mise.toml)
 while IFS= read -r path; do
   [[ -z "$path" || "$path" == '#'* ]] || owned+=("template/$path")
 done <"$here/studio-owned.txt"

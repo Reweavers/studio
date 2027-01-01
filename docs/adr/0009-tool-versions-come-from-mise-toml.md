@@ -12,13 +12,15 @@
 
 A reusable workflow that installs from `mise.toml` fails in a project without one, so the order is:
 
-1. The studio gets both files, and its own `pr.yml` (actionlint) and `template-faults.yml` install from them. `.node-version` stays, and `scripts/studio-lint.sh` fails if it disagrees with `mise.toml`.
+1. The studio gets both files, and its own `pr.yml` (actionlint) and `template-faults.yml` install from them. `.node-version` stays until step 3.
 2. Every project gets `template/mise.toml`, by a PR of its own: it is in the pinned set, which no upgrade delivers until #15.
 3. `checks.yml`, `preview.yml`, `prod.yml`, `destroy.yml`, `implementer.yml`, `rework.yml`, `explore.yml` and `sharpen.yml` install from it. `.node-version` goes from the template, and `mise.toml` takes its place in `scripts/review-diff.sh`, `scripts/loose-ends-gather.sh` and the spec.
 4. Each project drops its `.node-version`.
 
 ## Consequences
 
+- `scripts/studio-lint.sh` fails if the template's `mise.toml` disagrees with `engines` or `packageManager`.
+- `destroy.yml` and `rework.yml` check out a PR's own last commit, so a PR branched before its project had `mise.toml` must take in `main` first.
 - The scripts run on the runner's own bash, jq and gh in CI, in the projects as in the studio. The root file pins what `ubuntu-latest` carried on 2027-01-01, so a local run is close to CI's, but nothing moves those pins when the runner image moves.
 - bash is not in mise's registry, so it comes from conda-forge. Its newest there is 5.3, against the runner's 5.3.9.
 - A workflow names the tools it installs (`install_args`), since mise run in `template/` reads the root file as well.

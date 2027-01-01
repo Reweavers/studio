@@ -10,7 +10,8 @@
 # - A pure pin bump is a package.json whose only changes are the
 #   versions of entries it already had, in the same places (a dependency,
 #   or `packageManager`),
-#   or a .node-version or .nvmrc that holds only a version before and after.
+#   or a mise.toml whose only changes are the versions of tools it already
+#   had.
 #
 # It prints the files it left out, each with its reason, then the diff of the
 # rest.
@@ -24,6 +25,16 @@ base="$1" head="$2"
 
 # A version as package.json pins one: 1.2.3, ^1.2.3, pnpm@10.1.0, v22.
 VERSION='^((pnpm|npm|yarn|bun)@)?[~^]?v?[0-9][0-9A-Za-z.+-]*$'
+
+# A mise.toml with the version blanked in each `tool = "1.2.3"` line of its
+# [tools] table. A version anywhere else, such as in [env], is left as it is.
+unversioned() {
+  awk '
+    /^[ \t]*\[/ { tools = ($0 ~ /^[ \t]*\[tools\][ \t]*$/) }
+    tools && /^[^#=]*=[ \t]*"v?[0-9][0-9A-Za-z.+-]*"[ \t]*$/ { sub(/=.*/, "= VERSION") }
+    { print }
+  '
+}
 
 # pin_bump PATH: whether PATH's change is a pure pin bump.
 pin_bump() {
@@ -45,13 +56,12 @@ pin_bump() {
                | length > 0 and all(.[]; all(.[]; type == "string" and test($version))))
         ' >/dev/null
       ;;
-    .node-version | .nvmrc)
+    mise.toml)
+      # The same file before and after, once each tool's version is blanked.
       local before after
-      before="$(git show "$base:$path" 2>/dev/null || true)"
-      after="$(git show "$head:$path" 2>/dev/null || true)"
-      grep -qxE '[[:space:]]*v?[0-9][0-9.]*[[:space:]]*' <<<"$before" &&
-        grep -qxE '[[:space:]]*v?[0-9][0-9.]*[[:space:]]*' <<<"$after" &&
-        [[ "$(grep -c . <<<"$before")" == 1 && "$(grep -c . <<<"$after")" == 1 ]]
+      before="$(git show "$base:$path" 2>/dev/null | unversioned)" &&
+        after="$(git show "$head:$path" 2>/dev/null | unversioned)" &&
+        [[ -n "$before" && "$before" == "$after" ]]
       ;;
     *) return 1 ;;
   esac

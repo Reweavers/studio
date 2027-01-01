@@ -45,7 +45,8 @@ cases=(
   allow_coverage_unknown coverage_kept_with_blocking allow_coverage_exact_path_wins
   diff_code_kept diff_lockfiles_dropped diff_generated_dropped diff_pin_bump_dropped
   diff_new_dependency_kept diff_dependency_moved_kept diff_script_change_kept
-  diff_node_version_dropped
+  diff_mise_version_dropped diff_mise_added_kept diff_mise_new_tool_kept
+  diff_mise_unpinned_kept diff_mise_env_kept
   gate_push_reviewed gate_app_push_reviewed gate_outsider_push_skipped
   gate_outsider_rerun_skipped gate_unset_human_skipped
   gate_review_comment_reviewed gate_outsider_review_comment_skipped
@@ -303,7 +304,14 @@ project() {
   printf 'export const a = 1\n' >src/a.ts
   package_json '{"effect": "4.2.0"}'
   printf 'lockfileVersion: 9.0\n' >pnpm-lock.yaml
-  printf '22.1.0\n' >.node-version
+  mise_toml 22.1.0
+}
+# mise_toml NODE [LINE...]: a mise.toml pinning Node at this version, with any
+# further lines after it.
+mise_toml() {
+  local node="$1"
+  shift
+  printf '%s\n' '# The tools.' '[tools]' "node = \"$node\"" 'pnpm = "10.1.0"' "$@" >mise.toml
 }
 
 case_diff_code_kept() {
@@ -354,11 +362,37 @@ case_diff_script_change_kept() {
   sed -i.bak 's#bash scripts/check.sh#bash scripts/other.sh#' package.json && rm package.json.bak
   kept=package.json dropped=""
 }
-case_diff_node_version_dropped() {
+case_diff_mise_version_dropped() {
   project; base
-  printf '22.2.0\n' >.node-version
+  mise_toml 22.2.0
   printf 'export const a = 2\n' >src/a.ts
-  kept=src/a.ts dropped=.node-version
+  kept=src/a.ts dropped=mise.toml
+}
+case_diff_mise_added_kept() {
+  project
+  rm mise.toml
+  base
+  mise_toml 22.1.0
+  kept=mise.toml dropped=""
+}
+case_diff_mise_new_tool_kept() {
+  project; base
+  mise_toml 22.2.0 'jq = "1.8.1"'
+  kept=mise.toml dropped=""
+}
+# A version that is no longer exact floats: not a pin bump.
+case_diff_mise_unpinned_kept() {
+  project; base
+  mise_toml latest
+  kept=mise.toml dropped=""
+}
+# mise sets [env] for what it runs: a number there is no tool's version.
+case_diff_mise_env_kept() {
+  project
+  mise_toml 22.1.0 '[env]' 'RETRIES = "1"'
+  base
+  mise_toml 22.2.0 '[env]' 'RETRIES = "2"'
+  kept=mise.toml dropped=""
 }
 
 # ── Gate cases ─────────────────────────────────────────────────────────────

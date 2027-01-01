@@ -43,14 +43,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          package_json_file: ${{ inputs.working-directory }}/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: ${{ inputs.working-directory }}/.node-version
-          package-manager-cache: false
+          version: 2026.12.21
+          working_directory: ${{ inputs.working-directory }}
+          install_args: node pnpm
+          cache: false
 
       # Runs every gate, the frozen install first, and fails if any failed.
       # It is `pnpm check`, called as the script itself: package.json is the

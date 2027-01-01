@@ -25,9 +25,8 @@ cases=(
   fault_cd_pwd_neighbour_left_out fault_listed_path_missing fault_inline_sparse
   fault_task_names_owned fault_task_names_owned_under_studio
   fault_task_names_owned_beside_template
-  allow_no_node_version
   fault_mise_node_behind fault_mise_pnpm_behind fault_package_manager_differs
-  fault_node_version_differs fault_mise_node_not_exact fault_mise_pnpm_missing
+  fault_mise_node_not_exact fault_mise_pnpm_missing
 )
 
 # Drops the lines matching a pattern from a file.
@@ -122,7 +121,6 @@ replace() {
   sed -i.bak "s|$2|$3|" "$1"
   rm "$1.bak"
 }
-allow_no_node_version() { rm -f template/.node-version; }
 fault_mise_node_behind() {
   replace template/mise.toml '^node = .*' 'node = "0.0.1"'
   expected=("pins node at '0.0.1', but package.json's engines says")
@@ -136,15 +134,10 @@ fault_package_manager_differs() {
   replace template/package.json '"pnpm@[^"]*"' '"pnpm@0.0.1"'
   expected=("but package.json's packageManager says '0.0.1'")
 }
-fault_node_version_differs() {
-  echo 0.0.1 >template/.node-version
-  expected=("but .node-version says '0.0.1'")
-}
 fault_mise_node_not_exact() {
   # A range on both sides agrees, and still isn't a pin.
   replace template/mise.toml '^node = .*' 'node = "26"'
   replace template/package.json '"node": "[^"]*"' '"node": "26"'
-  rm -f template/.node-version
   expected=("has no exact 'node = ")
 }
 fault_mise_pnpm_missing() {
@@ -158,7 +151,6 @@ fresh_copy() {
   cp -R "$studio_root/scripts" "$studio_root/tasks" "$studio_root/standards" "$studio_root/.github" "$work/tree/"
   cp -R "$studio_root/template/.github/workflows" "$work/tree/template/.github/"
   cp "$studio_root/template/mise.toml" "$studio_root/template/package.json" "$work/tree/template/"
-  [[ ! -f "$studio_root/template/.node-version" ]] || cp "$studio_root/template/.node-version" "$work/tree/template/"
   cd "$work/tree"
 }
 

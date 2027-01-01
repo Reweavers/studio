@@ -253,14 +253,11 @@ jobs:
           ' >.explore/issues.md
           echo "Explore reads #$ISSUE, $(grep -c '^## Comment by' .explore/issue.md || true) comments and $(grep -c '^## #' .explore/issues.md || true) other issues."
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
-          package_json_file: package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
+          version: 2026.12.21
+          install_args: node pnpm
+          cache: false
 
       - run: pnpm install --frozen-lockfile
 

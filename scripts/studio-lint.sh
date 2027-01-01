@@ -14,7 +14,7 @@
 #    sharpen reads on purpose, so it doesn't count.
 # 3. The template's Node and pnpm versions agree: template/mise.toml, which
 #    installs them, pins exactly what package.json's `engines` and
-#    `packageManager` ask for, and .node-version while it is there.
+#    `packageManager` ask for.
 #
 # The workflows are read with awk, not yq: yq is on the runners but not on a
 # Mac by default, and the blocks are all one shape. A `sparse-checkout:` in
@@ -184,9 +184,6 @@ for tool in node pnpm; do
   agrees "$tool" "package.json's engines" "$(jq -r --arg tool "$tool" '.engines[$tool] // ""' template/package.json)"
 done
 agrees pnpm "package.json's packageManager" "$(jq -r '.packageManager // "" | sub("^pnpm@"; "")' template/package.json)"
-if [[ -f template/.node-version ]]; then
-  agrees node .node-version "$(<template/.node-version)"
-fi
 
 if ((${#problems[@]} > 0)); then
   printf '%s\n' "${problems[@]}" >&2
