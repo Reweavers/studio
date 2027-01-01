@@ -138,7 +138,8 @@ expected_files_unit_own_reporters="$coverage_files"
 
 # Text the log must contain, for faults whose gate could fail for other reasons.
 # Alchemy names the resource that needs the cloud, with CI set or not.
-expected_text_lint_effect_promise='Effect.promise'
+# The rule's help, which only Oxlint's full report prints, says where it goes.
+expected_text_lint_effect_promise='goes in Effect.tryPromise'
 expected_text_worker_remote='These resources require Cloudflare credentials'
 
 reset() {
